@@ -11,7 +11,8 @@ from pydantic import BaseModel,ConfigDict,Field
 from sqlalchemy import and_,or_,func,update
 from sqlalchemy.exc import IntegrityError
 from app import models as m
-from app.as2_settings import configuration,public,config_hash,digest,dumps
+from app.as2_settings import configuration,public,config_hash,digest,dumps,artifact_purpose
+from app.rzn_transport import require_send
 from app import as2_ack,r3_artifacts
 from app.config import get_settings
 from app.concurrency import lock_snapshot_inputs
@@ -49,13 +50,14 @@ def enqueue(db,case_id,artifact_id,payload):
         if prior.command_hash!=request_hash:raise HTTPException(409,'Ключ команды уже использован с другими параметрами.')
         return prior
     cfg=configuration(payload.config_version);env=json.loads(source.envelope_json)
+    require_send(cfg)
     operational=db.query(m.OpsSubmission).filter_by(artifact_id=artifact_id,contour=cfg['contour'],recipient=cfg['b']['as2_id']).one_or_none()
     if operational and operational.manual_hold:raise HTTPException(409,'Зарегистрировано решение о ручной подаче. Новая автоматическая отправка заблокирована.')
     if operational and operational.config_hash!=config_hash(cfg):raise HTTPException(409,'Версия адресата отличается от эксплуатационной записи.')
     r3_artifacts.verified_bytes(source)
     if payload.expected_xml_sha256!=source.xml_sha256:raise HTTPException(409,'Контрольная сумма артефакта не совпала.')
-    if env['sender_id']!=cfg['xml_sender_id'] or env['receiver_id']!=cfg['xml_receiver_id'] or env['purpose']!='local_test':
-        raise ValueError('Артефакт не согласуется с XML-сторонами и назначением local_test; параметры не заменяются автоматически.')
+    if env['sender_id']!=cfg['xml_sender_id'] or env['receiver_id']!=cfg['xml_receiver_id'] or env['purpose']!=artifact_purpose(cfg):
+        raise ValueError('Артефакт не согласуется с XML-сторонами и назначением контура; параметры не заменяются автоматически.')
     existing=db.query(m.AS2Dispatch).filter_by(artifact_id=artifact_id,contour=cfg['contour'],recipient=cfg['b']['as2_id']).one_or_none()
     if existing:raise HTTPException(409,'Намерение отправить этот артефакт адресату уже существует: '+existing.id)
     row=m.AS2Dispatch(case_id=case_id,artifact_id=artifact_id,command_key=str(payload.command_key),command_hash=request_hash,
@@ -123,7 +125,8 @@ def ingest(db,engine_id,item):
     if existing:return existing
     meta=dict(item['metadata'])
     if item.get('created_at') is not None:meta['engine_created_at']=item['created_at']
-    if meta.get('engine_id')!=engine_id or meta.get('side')!='a' or meta.get('contour')!='local_stand':raise ValueError('Нарушена граница источника AS2-событий.')
+    cfg=configuration(meta.get('config_version'))
+    if meta.get('engine_id')!=engine_id or meta.get('side')!='a' or meta.get('contour')!=cfg['contour']:raise ValueError('Нарушена граница источника AS2-событий.')
     row=m.AS2Event(id=str(uuid4()),engine_id=engine_id,sequence=item['seq'],event_key=item['event_key'],kind=meta['kind'],metadata_json=dumps(meta))
     paths=[]
     try:
@@ -154,6 +157,9 @@ def evidence(row,kind):
 def apply_event(db,row):
     if row.processing_state!='unmatched':return
     meta=json.loads(row.metadata_json);ack=None
+    if row.kind=='ack' and meta.get('contour')!='local_stand':
+        # Never pass an external payload to the synthetic JSON decoder or guess correlation.
+        row.processing_state='review';row.review_reason='external_ack_requires_review';return
     if row.kind=='duplicate':
         prior=db.query(m.AS2Event).filter(m.AS2Event.engine_id==row.engine_id,m.AS2Event.metadata_json.contains('"inbox_id":"'+meta.get('original_inbox_id','')+'"')).first()
         if prior:row.dispatch_id=prior.dispatch_id;row.attempt_id=prior.attempt_id

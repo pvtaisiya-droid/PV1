@@ -25,7 +25,7 @@ class PrepareRequest(BaseModel):
     receiver_id: str = Field(min_length=1,max_length=100)
     batch_id: str | None = Field(default=None,min_length=1,max_length=100)
     message_id: str | None = Field(default=None,min_length=1,max_length=100)
-    purpose: Literal['local_test','manual_preparation']
+    purpose: Literal['local_test','manual_preparation','rzn_test']
     scenario: Literal['initial','followup']
     previous_artifact_id: str | None = None
     reason: str = Field(min_length=10,max_length=2000)

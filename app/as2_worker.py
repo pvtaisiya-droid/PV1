@@ -12,7 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from app import models as m
 from app.database import SessionLocal
 from app import as2_adapter as adapter,as2_queue as queue
-from app.as2_settings import configuration,config_hash
+from app.as2_settings import configuration,config_hash,artifact_purpose
+from app.rzn_transport import readiness
 from app.r3_artifacts import verified_bytes
 from app.concurrency import lock_snapshot_inputs
 
@@ -80,12 +81,13 @@ def process(dispatch_id,owner):
             row=db.get(m.AS2Dispatch,dispatch_id)
             if row.send_hold or row.lease_owner!=owner:return
             cfg=configuration(row.config_version)
-            if cfg.get('_runtime',{}).get('outgoing_disabled'):return
+            if readiness(cfg):
+                row.lease_owner=None;row.lease_until=None;row.next_at=time.time()+30;row.last_error='outgoing_disabled';db.commit();return
             if config_hash(cfg)!=row.config_hash:raise ValueError('configuration_changed')
             artifact=db.get(m.IcsrExportArtifact,row.artifact_id)
             raw=verified_bytes(artifact);expected_hash=artifact.xml_sha256
             envelope=json.loads(artifact.envelope_json)
-            if envelope['sender_id']!=cfg['xml_sender_id'] or envelope['receiver_id']!=cfg['xml_receiver_id'] or envelope['purpose']!='local_test':raise ValueError('envelope_mismatch')
+            if envelope['sender_id']!=cfg['xml_sender_id'] or envelope['receiver_id']!=cfg['xml_receiver_id'] or envelope['purpose']!=artifact_purpose(cfg):raise ValueError('envelope_mismatch')
             attempt=db.query(m.AS2Attempt).filter_by(dispatch_id=row.id).order_by(m.AS2Attempt.number.desc()).first()
             if not attempt:
                 attempt=m.AS2Attempt(dispatch_id=row.id,number=1);db.add(attempt);db.flush()
@@ -126,7 +128,7 @@ def step(owner=None):
     owner=owner or str(uuid4())
     try:poll_events()
     except Exception:pass  # durable engine spool will be polled again; no acknowledgement/deletion
-    if configuration().get('_runtime',{}).get('outgoing_disabled'):return None
+    if readiness(configuration()):return None
     with SessionLocal() as db:key=queue.claim(db,owner)
     if key:process(key,owner)
     return key

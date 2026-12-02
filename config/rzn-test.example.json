@@ -1,0 +1,28 @@
+{
+  "schema": "pv1-as2-profile-2",
+  "active": "rzn-test-20261202-1",
+  "runtime": {},
+  "versions": [{
+    "version": "rzn-test-20261202-1",
+    "contour": "rzn_test",
+    "enabled": false,
+    "control_url": "http://127.0.0.1:18841",
+    "receipt_bind": "http://127.0.0.1:18842",
+    "xml_sender_id": null,
+    "xml_receiver_id": null,
+    "ca_file": null,
+    "algorithms": {"signature": "sha1", "encryption": "tripledes_192_cbc", "key_encryption": "rsaes_pkcs1v15"},
+    "encryption_source": "AES256/Base64/Triple DES (preferably)",
+    "transfer_encoding": "base64",
+    "mdn_digest": "sha1",
+    "allowed_mdn_callbacks": [],
+    "http_timeout": 10,
+    "max_connect_attempts": 1,
+    "mdn_wait_seconds": null,
+    "ack_wait_seconds": null,
+    "wait_policy_basis": null,
+    "ack_profile": "unconfirmed",
+    "a": {"as2_id": null, "url": null, "mdn_url": null, "cert_file": null, "fingerprint": null, "key_file": null, "password_file": null, "token_file": null},
+    "b": {"as2_id": "AS2RZNTEST", "url": "http://test-as2.roszdravnadzor.ru/as2", "source_ip": "95.173.145.61", "mdn_url": null, "cert_file": "certificates/rzn-test-2026-2027.pem", "fingerprint": "319f9a7997d46ccbaca4d4f0a73f3e0eb5d45967aceef8c8dc173ee771cc47fd"}
+  }]
+}

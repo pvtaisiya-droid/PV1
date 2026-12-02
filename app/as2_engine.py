@@ -23,7 +23,8 @@ from urllib.request import Request,build_opener,ProxyHandler
 from urllib.parse import urlsplit,parse_qs
 from uuid import uuid4
 from xml.etree import ElementTree as ET
-from app.as2_settings import registry,configuration,public,config_hash,digest,dumps,base_url
+from app.as2_settings import registry,configuration,public,config_hash,digest,dumps,base_url,engine_sides,receipt_base
+from app.rzn_transport import require_send,readiness,verify_pinned_partner
 from app.as2_adapter import NoRedirect
 from app.as2_ack import PROFILE
 
@@ -47,6 +48,7 @@ def database(path):
 class Engine:
     def __init__(self,config_path,side):
         self.path=Path(config_path).resolve();self.side=side;self.other='b' if side=='a' else 'a'
+        if side not in engine_sides(self.cfg()):raise ValueError('Внешний получатель не запускается как второй движок.')
         self.root=self.path.parent/('engine-'+side);self.root.mkdir(parents=True,exist_ok=True)
         self.db_path=self.root/'engine.db';self.stop=threading.Event()
         with database(self.db_path) as db:
@@ -77,7 +79,7 @@ CREATE TABLE IF NOT EXISTS events (
     def cfg(self,version=None):return configuration(version,self.path)
 
     def event(self,db,key,metadata,raw=None,payload=None):
-        data={**metadata,'contour':'local_stand','engine_id':self.id,'side':self.side}
+        data={**metadata,'contour':self.cfg(metadata.get('config_version'))['contour'],'engine_id':self.id,'side':self.side}
         if raw is not None:data['raw_sha256']=digest(raw)
         if payload is not None:data['payload_sha256']=digest(payload)
         db.execute('INSERT OR IGNORE INTO events(event_key,metadata,raw,payload,created_at) VALUES (?,?,?,?,?)',(key,dumps(data),raw,payload,time.time()))
@@ -98,12 +100,17 @@ CREATE TABLE IF NOT EXISTS events (
             mdn_url=own['mdn_url'],domain='pv1-local.invalid')
         if digest(org.sign_key[1].asn1.dump())!=own['fingerprint']:raise ValueError('own_key_certificate_mismatch')
         ca=Path(cfg['ca_file']).read_bytes()
+        if cfg['contour']=='rzn_test':
+            from app.rzn_transport import verify_own_self_signed
+            verify_own_self_signed(cfg)
         # Also validate our certificate chain; self-signed bypass is explicitly off.
         Partner(as2_name=own['as2_id'],verify_cert=Path(own['cert_file']).read_bytes(),verify_cert_ca=ca,validate_certs=True,ignore_self_signed=False).load_verify_cert()
-        partner=Partner(as2_name=other['as2_id'],verify_cert=Path(other['cert_file']).read_bytes(),verify_cert_ca=ca,
-            encrypt_cert=Path(other['cert_file']).read_bytes(),encrypt_cert_ca=ca,validate_certs=True,ignore_self_signed=False,
-            sign=True,encrypt=True,digest_alg='sha256',enc_alg='aes_256_cbc',key_enc_alg='rsaes_pkcs1v15',
-            mdn_mode='ASYNC',mdn_digest_alg='sha256',canonicalize_as_binary=True)
+        pinned=cfg['contour']=='rzn_test'
+        if pinned:verify_pinned_partner(cfg)
+        partner=Partner(as2_name=other['as2_id'],verify_cert=Path(other['cert_file']).read_bytes(),verify_cert_ca=None if pinned else ca,
+            encrypt_cert=Path(other['cert_file']).read_bytes(),encrypt_cert_ca=None if pinned else ca,validate_certs=True,ignore_self_signed=pinned,
+            sign=True,encrypt=True,digest_alg=cfg['algorithms']['signature'],enc_alg=cfg['algorithms']['encryption'],key_enc_alg=cfg['algorithms']['key_encryption'],
+            mdn_mode='ASYNC',mdn_digest_alg=cfg.get('mdn_digest','sha256'),canonicalize_as_binary=True)
         return org,partner
 
     @staticmethod
@@ -117,6 +124,8 @@ CREATE TABLE IF NOT EXISTS events (
 
     def enqueue(self,key,raw,cfg,kind='icsr'):
         from pyas2lib.as2 import Message
+        require_send(cfg)
+        if cfg['contour']!='local_stand' and kind!='icsr':raise ValueError('Синтетический ACK разрешён только на учебном стенде.')
         if len(raw)>32*1024*1024 or kind not in ('icsr','ack'):raise ValueError('invalid_payload')
         prior=self.task(key)
         if prior:
@@ -127,11 +136,20 @@ CREATE TABLE IF NOT EXISTS events (
         # Upstream selects its lossless binary MIME path for octet-stream. XML media
         # type selects 7/8bit serialization and changes LF to CRLF in 1.4.4.
         msg.build(raw,filename='payload.xml' if kind=='icsr' else 'ack.json',content_type='application/octet-stream',message_id=key)
+        transport_body=msg.content
+        if cfg.get('transfer_encoding')=='base64':
+            from email.encoders import encode_base64
+            # Encode the already encrypted CMS bytes; do not reserialize XML or signed MIME.
+            encrypted=msg.payload.get_payload(decode=True)
+            del msg.payload['Content-Transfer-Encoding']
+            msg.payload.set_payload(encrypted);encode_base64(msg.payload)
+            # pyas2lib.content decodes CTE; the durable HTTP body must retain Base64.
+            transport_body=msg.payload.get_payload().encode('ascii')
         with database(self.db_path) as db:
             db.execute('BEGIN IMMEDIATE')
             if db.execute('SELECT 1 FROM send_holds WHERE id=?',(key,)).fetchone():raise ValueError('manual_hold')
             db.execute('INSERT OR IGNORE INTO outbound(id,config_version,config_hash,kind,message_id,payload_sha,headers,wire,mic,digest_alg,destination,state,next_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                (key,cfg['version'],config_hash(cfg),kind,msg.message_id,digest(raw),dumps(msg.headers),msg.content,msg.mic.decode(),msg.digest_alg,cfg[self.other]['url'],'pending',time.time(),time.time(),time.time()))
+                (key,cfg['version'],config_hash(cfg),kind,msg.message_id,digest(raw),dumps(msg.headers),transport_body,msg.mic.decode(),msg.digest_alg,cfg[self.other]['url'],'pending',time.time(),time.time(),time.time()))
         prior=self.task(key)
         if prior['payload_sha']!=digest(raw) or prior['config_hash']!=config_hash(cfg):raise ValueError('request_id_conflict')
         return prior
@@ -182,7 +200,8 @@ CREATE TABLE IF NOT EXISTS events (
         received=parts[0].get_payload()[-1].get('Received-Content-MIC','') if len(parts)==1 else ''
         bits=[x.strip() for x in received.split(',')]
         mic_ok=len(bits)==2 and bits[0]==row['mic'] and bits[1].replace('-','').lower()==row['digest_alg']
-        signature_ok=mdn.digest_alg=='sha256'
+        # Mdn.parse assigns digest_alg only after verify_message returns successfully.
+        signature_ok=mdn.digest_alg==cfg.get('mdn_digest','sha256')
         meta.update(disposition=status,mic=received,mic_algorithm=row['digest_alg'],signature_verified=signature_ok,mic_verified=mic_ok,
                     trusted=signature_ok and mic_ok,reason='verified' if signature_ok and mic_ok else 'mdn_signature_or_mic_failed',
                     state='positive' if signature_ok and mic_ok and status=='processed' else 'negative' if signature_ok and mic_ok else 'review')
@@ -195,11 +214,16 @@ CREATE TABLE IF NOT EXISTS events (
         headers=message_from_bytes(raw);last=None
         for cfg in reversed(registry(self.path)['versions']):
             if unquote_as2name(headers.get('AS2-From',''))!=cfg[self.other]['as2_id'] or unquote_as2name(headers.get('AS2-To',''))!=cfg[self.side]['as2_id']:continue
-            if headers.get('Receipt-Delivery-Option')!=cfg[self.other]['mdn_url']:
-                return dict(kind='incoming',trusted=False,state='review',reason='unexpected_async_mdn_address'),None,None,None
+            callback=headers.get('Receipt-Delivery-Option')
+            allowed=[cfg[self.other]['mdn_url']] if cfg['contour']=='local_stand' else cfg.get('allowed_mdn_callbacks',[])
+            if not callback or callback not in allowed:
+                last=(dict(kind='incoming',trusted=False,state='review',reason='unexpected_async_mdn_address',config_version=cfg['version']),None,None,None)
+                continue  # a late response can belong to a retained previous callback policy
             options=headers.get('Disposition-Notification-Options','').lower().replace(' ','')
-            if options not in ('signed-receipt-protocol=required,pkcs7-signature;signed-receipt-micalg=optional,sha256','signed-receipt-protocol=required,pkcs7-signature;signed-receipt-micalg=required,sha256'):
-                return dict(kind='incoming',trusted=False,state='review',reason='unexpected_mdn_policy'),None,None,None
+            mdn_alg=cfg.get('mdn_digest','sha256')
+            if options not in tuple('signed-receipt-protocol=required,pkcs7-signature;signed-receipt-micalg='+mode+','+mdn_alg for mode in ('optional','required')):
+                last=(dict(kind='incoming',trusted=False,state='review',reason='unexpected_mdn_policy',config_version=cfg['version']),None,None,None)
+                continue
             try:
                 org,partner=self.identities(cfg);msg=Message()
                 status,exception,mdn=msg.parse(raw,find_org_cb=lambda key:org if key==org.as2_name else None,find_partner_cb=lambda key:partner if key==partner.as2_name else None)
@@ -208,7 +232,8 @@ CREATE TABLE IF NOT EXISTS events (
                 declared=cms.ContentInfo.load(headers.get_payload(decode=True))['content']
                 cipher=declared['encrypted_content_info']['content_encryption_algorithm']['algorithm'].native
                 key_algorithm=declared['recipient_infos'][0].chosen['key_encryption_algorithm']['algorithm'].native
-                good=status=='processed' and not exception[0] and msg.encrypted and msg.signed and msg.digest_alg=='sha256' and cipher=='aes256_cbc' and key_algorithm=='rsaes_pkcs1v15'
+                expected_cipher={'aes_256_cbc':'aes256_cbc','tripledes_192_cbc':'tripledes_3key'}[cfg['algorithms']['encryption']]
+                good=status=='processed' and not exception[0] and msg.encrypted and msg.signed and msg.digest_alg==cfg['algorithms']['signature'] and cipher==expected_cipher and key_algorithm==cfg['algorithms']['key_encryption']
                 meta=dict(kind='ack' if self.side=='a' else 'received_icsr',message_id=msg.message_id,config_version=cfg['version'],config_hash=config_hash(cfg),
                     fingerprint=cfg[self.other]['fingerprint'],cipher=cipher,key_encryption=key_algorithm,signature_verified=good,encryption_verified=good,trusted=good,state='verified' if good else 'review',reason='verified' if good else 'message_crypto_failed')
                 last=(meta,msg.content if good else None,mdn,cfg)
@@ -217,10 +242,11 @@ CREATE TABLE IF NOT EXISTS events (
         return last or (dict(kind='incoming',trusted=False,state='review',reason='unknown_as2_party'),None,None,None)
 
     def queue_mdn(self,db,inbox_id,mdn,cfg):
-        if mdn is None or mdn.mdn_mode!='ASYNC' or mdn.mdn_url!=cfg[self.other]['mdn_url']:return
+        allowed=[cfg[self.other]['mdn_url']] if cfg['contour']=='local_stand' else cfg.get('allowed_mdn_callbacks',[])
+        if mdn is None or mdn.mdn_mode!='ASYNC' or mdn.mdn_url not in allowed:return
         key='mdn-'+inbox_id
         db.execute('INSERT OR IGNORE INTO outbound(id,config_version,config_hash,kind,message_id,payload_sha,headers,wire,mic,digest_alg,destination,state,next_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            (key,cfg['version'],config_hash(cfg),'mdn',mdn.message_id,digest(mdn.content),dumps(mdn.headers),mdn.content,None,'sha256',mdn.mdn_url,'pending',time.time(),time.time(),time.time()))
+            (key,cfg['version'],config_hash(cfg),'mdn',mdn.message_id,digest(mdn.content),dumps(mdn.headers),mdn.content,None,cfg.get('mdn_digest','sha256'),mdn.mdn_url,'pending',time.time(),time.time(),time.time()))
 
     def make_ack(self,payload,mid):
         if b'<!DOCTYPE' in payload.upper() or b'<!ENTITY' in payload.upper():raise ValueError('xml_dtd')
@@ -240,7 +266,7 @@ CREATE TABLE IF NOT EXISTS events (
             else:meta,payload,mdn,cfg=self.incoming_message(raw)
         except Exception:meta=dict(kind=row['channel'],trusted=False,state='review',reason='protocol_processing_failed')
         # Queue a separate ACK before marking the inbox consumed; its deterministic key is idempotent.
-        if self.side=='b' and meta.get('trusted') and payload is not None:
+        if self.side=='b' and cfg and cfg['contour']=='local_stand' and meta.get('trusted') and payload is not None:
             try:self.enqueue('ack-'+row['id'],self.make_ack(payload,meta['message_id']),cfg,'ack')
             except Exception:meta['application']='requires_review'
         with database(self.db_path) as db:
@@ -250,11 +276,13 @@ CREATE TABLE IF NOT EXISTS events (
         return True
 
     def process_outbound(self):
-        if self.cfg().get('_runtime',{}).get('outgoing_disabled'):return False
+        if readiness(self.cfg()):return False
         with database(self.db_path) as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute("SELECT * FROM outbound WHERE state='pending' AND next_at<=? ORDER BY CASE kind WHEN 'mdn' THEN 0 ELSE 1 END,created_at LIMIT 1",(time.time(),)).fetchone()
             if not row:return False
+            cfg=self.cfg(row['config_version'])
+            if readiness(cfg):return False
             if db.execute('SELECT 1 FROM send_holds WHERE id=?',(row['id'],)).fetchone():
                 db.execute("UPDATE outbound SET state='unknown',error='manual_hold' WHERE id=?",(row['id'],));return True
             db.execute("UPDATE outbound SET state='sending',tries=tries+1,updated_at=? WHERE id=?",(time.time(),row['id']))
@@ -262,6 +290,9 @@ CREATE TABLE IF NOT EXISTS events (
         try:
             # Certificate validity is also checked immediately before each send/retry.
             if config_hash(cfg)!=row['config_hash']:raise ValueError('configuration_changed')
+            require_send(self.cfg(row['config_version']))
+            destinations=cfg.get('allowed_mdn_callbacks',[]) if row['kind']=='mdn' and cfg['contour']=='rzn_test' else [cfg[self.other]['mdn_url'] if row['kind']=='mdn' else cfg[self.other]['url']]
+            if row['destination'] not in destinations:raise ValueError('destination_changed')
             self.identities(cfg)
         except Exception:state,error='not_delivered','certificate_invalid_before_http'
         else:
@@ -303,6 +334,7 @@ def _serve(path,side):
         def response(self,status,obj):
             raw=dumps(obj).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
         def do_GET(self):
+            if getattr(self.server,'receipts_only',False):return self.response(404,{'error':'not_found'})
             if not self.path.startswith('/control/') or not hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+token):return self.response(403,{'error':'forbidden'})
             try:
                 path=urlsplit(self.path)
@@ -311,9 +343,10 @@ def _serve(path,side):
                     active=engine.cfg();certificates=[]
                     for c in registry(path=engine.path)['versions']:
                         for party in ('a','b'):
+                            if not c[party].get('cert_file'):continue
                             cert=x509.load_pem_x509_certificate(Path(c[party]['cert_file']).read_bytes())
                             certificates.append(dict(config_version=c['version'],side=party,fingerprint=c[party]['fingerprint'],expires_at=cert.not_valid_after_utc.isoformat()))
-                    return self.response(200,dict(engine_id=engine.id,side=side,version='pyas2lib-1.4.4',active=active['version'],outgoing_disabled=active.get('_runtime',{}).get('outgoing_disabled',False),certificates=certificates))
+                    return self.response(200,dict(engine_id=engine.id,side=side,version='pyas2lib-1.4.4',active=active['version'],outgoing_disabled=bool(readiness(active)),certificates=certificates))
                 if path.path.startswith('/control/task/'):
                     row=engine.task(path.path.rsplit('/',1)[-1]);return self.response(200 if row else 404,row)
                 if path.path=='/control/events':return self.response(200,dict(engine_id=engine.id,events=engine.events(int(parse_qs(path.query).get('after',['0'])[0]))))
@@ -326,6 +359,7 @@ def _serve(path,side):
                 body=self.rfile.read(length)
                 if len(body)!=length:return self.response(400,{'error':'incomplete_body'})
                 if self.path.startswith('/control/'):
+                    if getattr(self.server,'receipts_only',False):return self.response(404,{'error':'not_found'})
                     if not hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+token):return self.response(403,{'error':'forbidden'})
                     if self.path=='/control/shutdown':
                         self.response(200,{'engine_id':engine.id});engine.stop.set();threading.Thread(target=server.shutdown,daemon=True).start();return
@@ -339,11 +373,12 @@ def _serve(path,side):
                         from uuid import UUID
                         UUID(data['request_id'])
                         if side!='a' or data.get('kind')!='icsr':return self.response(403,{'error':'outbound_control_scope'})
-                        if engine.cfg().get('_runtime',{}).get('outgoing_disabled'):return self.response(409,{'error':'recovery_outgoing_disabled'})
+                        if readiness(engine.cfg(data['config_version'])):return self.response(409,{'error':'outgoing_disabled'})
                         row=engine.enqueue(data['request_id'],base64.b64decode(data['payload'],validate=True),engine.cfg(data['config_version']))
                         return self.response(200,row)
                     return self.response(404,{'error':'not_found'})
                 if self.path not in ('/as2','/mdn'):return self.response(404,{'error':'not_found'})
+                if cfg['contour']!='local_stand' and not getattr(self.server,'receipts_only',False):return self.response(404,{'error':'not_found'})
                 # HTTP header framing only; MIME canonicalization belongs entirely to pyas2lib.
                 raw=''.join(k+': '+v+'\r\n' for k,v in self.headers.items()).encode('utf-8')+b'\r\n'+body
                 engine.receive('mdn' if self.path=='/mdn' else 'as2',raw)
@@ -354,10 +389,17 @@ def _serve(path,side):
         def get_request(self):
             connection,address=super().get_request();connection.settimeout(10);return connection,address
     server=Server(('127.0.0.1',urlsplit(base_url(cfg,side)).port),Handler)
+    receipt_server=None
+    if cfg['contour']=='rzn_test':
+        receipt_server=Server(('127.0.0.1',urlsplit(receipt_base(cfg)).port),Handler)
+        receipt_server.receipts_only=True
+        threading.Thread(target=receipt_server.serve_forever,daemon=True).start()
     worker=threading.Thread(target=engine.loop,daemon=True);worker.start()
     print('AS2 local receiver ready '+side,flush=True)
     try:server.serve_forever(poll_interval=.2)
-    finally:engine.stop.set();server.server_close();worker.join(12)
+    finally:
+        engine.stop.set();server.server_close();worker.join(12)
+        if receipt_server:receipt_server.shutdown();receipt_server.server_close()
 
 
 def serve(path,side):
