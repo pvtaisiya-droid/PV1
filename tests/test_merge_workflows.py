@@ -49,21 +49,91 @@ def test_r3_short_card_updates_canonical_facts_without_rewriting_revision(client
 
 @pytest.mark.parametrize('parent', ['20261112_0030','20261112_0036'])
 def test_upgrade_from_either_history_preserves_existing_case(tmp_path, parent):
+    import hashlib
     import sqlite3
     from tests.test_migrations import migrate_test_database, assert_matches_current_models
     path = tmp_path/'synthetic.db'
     result = migrate_test_database(path, parent)
     assert result.returncode == 0, result.stderr
+    evidence = tmp_path/'synthetic.xml'
+    evidence.write_bytes(b'<synthetic>migration evidence only</synthetic>')
+    checksum = hashlib.sha256(evidence.read_bytes()).hexdigest()
     with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO tblCases (id,case_number,workflow_status,case_version,version,is_active,is_deleted,number_is_provisional,is_locked,created_at,updated_at) VALUES ('merge-case','SYNTH-MERGE','new',1,1,1,0,0,0,'2026-01-01','2026-01-01')")
-        columns = [r[1] for r in db.execute('PRAGMA table_info(tblCases)')]
-        before = db.execute('SELECT '+','.join('"'+c+'"' for c in columns)+' FROM tblCases').fetchone()
+        db.execute('PRAGMA foreign_keys=ON')
+        def insert(table, **values):
+            columns = {r[1] for r in db.execute(f'PRAGMA table_info("{table}")')}
+            common = dict(created_at='2026-01-01', updated_at='2026-01-01',
+                          is_active=1, is_deleted=0, version=1)
+            values = {k:v for k,v in {**common, **values}.items() if k in columns}
+            names = ','.join('"'+k+'"' for k in values)
+            db.execute(f'INSERT INTO "{table}" ({names}) VALUES ({",".join("?" for _ in values)})', tuple(values.values()))
+        if parent == '20261112_0036':
+            insert('tblUsers', id='merge-user', email='synthetic@example.invalid', role='admin')
+        else:
+            insert('tblContractContacts', id='merge-contact', display_name='Synthetic contact',
+                   is_current=1, is_pv_contact=1, is_reconciliation_recipient=0,
+                   cc_reconciliation=0, is_primary=0, is_billing_contact=0)
+        for i in range(2):
+            cid, rid = f'merge-case-{i}', f'merge-report-{i}'
+            insert('tblSafetyReports', id=rid, safety_report_number=f'SYNTH-REPORT-{i}',
+                   received_at='2026-01-01', message_direction='incoming', triage_status='new',
+                   raw_text=f'Synthetic source {i}', is_valid_icsr=0, minimum_criteria_patient=0,
+                   minimum_criteria_reporter=0, minimum_criteria_product=0, minimum_criteria_event=0,
+                   sender_contact_id='merge-contact', reporter_same_as_sender=1, reporter_unknown=0,
+                   intake_enabled=1, original_text=f'Synthetic original {i}')
+            insert('tblCases', id=cid, case_number=f'SYNTH-MERGE-{i}', safety_report_id=rid,
+                   workflow_status='new', case_version=1, number_is_provisional=0, is_locked=0,
+                   seriousness_criteria='["hospitalization"]')
+            db.execute('UPDATE tblSafetyReports SET case_id=? WHERE id=?', (cid,rid))
+            insert('tblPatients', id=f'patient-{i}', case_id=cid, patient_role='patient',
+                   patient_initials='SYNTH', full_name='Synthetic patient', age_text='unknown')
+            insert('tblAttachments', id=f'attachment-{i}', case_id=cid, safety_report_id=rid,
+                   file_name='synthetic.xml', storage_path=str(evidence), checksum_sha256=checksum,
+                   is_signed=0, scope='GLOBAL', include_in_psmf=0, inclusion_order=0)
+            if parent == '20261112_0030':
+                insert('tblSafetyReportRoutes', id=f'route-{i}', safety_report_id=rid,
+                       route_kind='pv', route_number=f'SYNTH-ROUTE-{i}', details='{}')
+                insert('tblSafetyReportRouteDocuments', id=f'link-{i}', route_id=f'route-{i}', attachment_id=f'attachment-{i}')
+            else:
+                snapshot='{"synthetic":true}'
+                snapshot_sha=hashlib.sha256(snapshot.encode()).hexdigest()
+                insert('tblIcsrRevisions', id=f'revision-{i}', case_id=cid, revision_number=1,
+                       author_id='merge-user', schema_version='pv1-clinical-1', snapshot_json=snapshot,
+                       checksum_sha256=snapshot_sha, validation_json='{}', reason='Synthetic migration evidence')
+                insert('tblIcsrExportArtifacts', id=f'artifact-{i}', case_id=cid, revision_id=f'revision-{i}',
+                       idempotency_key=f'key-{i}', request_checksum=checksum, revision_checksum=snapshot_sha,
+                       snapshot_schema='pv1-clinical-1', profile_id='synthetic', profile_manifest_sha256=checksum,
+                       profile_json='{}', exporter_version='synthetic', rules_version='synthetic', envelope_json='{}',
+                       validation_json='{}', xml_sha256=checksum, storage_path=str(evidence),
+                       byte_length=evidence.stat().st_size, locally_valid=0, xsd_valid=0,
+                       author_id='merge-user', reason='Synthetic artifact, not valid ICSR')
+                insert('tblAS2Dispatches', id=f'dispatch-{i}', case_id=cid, artifact_id=f'artifact-{i}',
+                       command_key=f'command-{i}', command_hash=checksum, contour='rzn_test', recipient='SYNTHETIC',
+                       config_version='synthetic', config_hash=checksum, config_json='{}', state='uncertain',
+                       transport_state='unknown', ack_state='pending', next_at=0, send_hold=1, hold_state='review',
+                       author_id='merge-user', reason='Synthetic uncertain history')
+                insert('tblAS2Attempts', id=f'attempt-{i}', dispatch_id=f'dispatch-{i}', number=1,
+                       state='unknown', send_count=1)
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()
+        before = {}
+        for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('alembic_version','sqlite_sequence')").fetchall():
+            names=','.join('"'+r[1]+'"' for r in db.execute(f'PRAGMA table_info("{table}")'))
+            query=f'SELECT {names} FROM "{table}" ORDER BY rowid'
+            before[table]=(query,db.execute(query).fetchall())
     result = migrate_test_database(path)
     assert result.returncode == 0, result.stderr
     with sqlite3.connect(path) as db:
-        assert db.execute('SELECT '+','.join('"'+c+'"' for c in columns)+' FROM tblCases').fetchone()==before
+        for table, (query, rows) in before.items():
+            assert db.execute(query).fetchall()==rows, table
         assert db.execute('SELECT version_num FROM alembic_version').fetchone()==('20261117_0037',)
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
+        assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
+        if parent == '20261112_0036':
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("UPDATE tblIcsrRevisions SET reason='must be refused'")
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM tblIcsrExportArtifacts")
+    assert hashlib.sha256(evidence.read_bytes()).hexdigest()==checksum
     assert_matches_current_models(path)
 
 
