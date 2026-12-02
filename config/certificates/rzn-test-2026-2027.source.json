@@ -1,0 +1,16 @@
+{
+  "source": "RZN_TestCert_Encryption_Validation_2026-2027.docx",
+  "source_sha256": "64b2b9fb26eb47bfa7a4caab89869626b3939b3ba94532f111e9e3f75b026d44",
+  "embedded": "word/embeddings/oleObject1.bin",
+  "der_sha256": "319f9a7997d46ccbaca4d4f0a73f3e0eb5d45967aceef8c8dc173ee771cc47fd",
+  "pem_sha256": "7ff59589f8d8fc6f4afc322f720ce0d19cd8d5f0622da56d7030efe7776e2d70",
+  "serial_hex": "C1E2B86A6BA27C80",
+  "subject": "1.2.840.113549.1.9.1=rzn_support@ppr.ru,CN=RZN-Gateawy,OU=IT,O=PPR,L=MOSCOW,ST=MOSCOW",
+  "issuer": "1.2.840.113549.1.9.1=rzn_support@ppr.ru,CN=RZN-Gateawy,OU=IT,O=PPR,L=MOSCOW,ST=MOSCOW",
+  "not_before": "2026-05-18T06:40:06+00:00",
+  "not_after": "2027-05-18T06:40:06+00:00",
+  "key_type": "RSAPublicKey",
+  "key_bits": 2048,
+  "certificate_signature": "1.2.840.113549.1.1.5",
+  "self_signature_verified": true
+}

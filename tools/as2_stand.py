@@ -12,7 +12,7 @@ from uuid import uuid4
 
 PROJECT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(PROJECT))
-from app.as2_settings import dumps,configuration,registry
+from app.as2_settings import dumps,configuration,registry,engine_sides
 from app.as2_adapter import call
 
 
@@ -33,6 +33,7 @@ def prepare(root,ports=(18741,18742),rotate=False):
     path=root/'config.json'
     if path.exists() and not rotate:raise ValueError('Стенд уже существует: используйте start/status/rotate, без удаления истории.')
     old=registry(path) if rotate else None
+    if old and any(c['contour']!='local_stand' for c in old['versions']):raise ValueError('Учебная ротация не изменяет внешний контур.')
     version='local-'+str(len(old['versions'])+1 if old else 1)
     keys=root/'keys'/version;keys.mkdir(parents=True)
     now=datetime.now(timezone.utc)
@@ -75,7 +76,7 @@ def start(root,worker=True,app_python=None):
     cfg=configuration(path=root/'config.json');env=environment(root)
     flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
     processes=[]
-    for side in ('a','b'):
+    for side in engine_sides(cfg):
         try:
             if call('status',cfg=cfg,side=side):continue
         except Exception:pass
@@ -96,14 +97,14 @@ def start(root,worker=True,app_python=None):
 
 def stop(root):
     cfg=configuration(path=root/'config.json');(root/'worker.stop').write_text('stop','ascii')
-    for side in ('a','b'):
+    for side in engine_sides(cfg):
         try:print(side+': '+dumps(call('shutdown',{},cfg=cfg,side=side)))
         except Exception:print(side+': not reachable; no foreign process terminated')
 
 
 def status(root):
     cfg=configuration(path=root/'config.json')
-    for side in ('a','b'):
+    for side in engine_sides(cfg):
         try:print(side+': '+dumps(call('status',cfg=cfg,side=side)))
         except Exception:print(side+': not reachable')
     live=sum(time.time()-p.stat().st_mtime<15 for p in root.glob('worker-*.heartbeat'))

@@ -3,7 +3,7 @@ from fastapi import APIRouter,Depends,HTTPException,Request
 from fastapi.responses import RedirectResponse,Response
 from sqlalchemy.orm import Session
 from app import models as m,as2_queue as service
-from app.as2_settings import registry,public
+from app.as2_settings import registry,public,configuration,presentation
 from app.database import get_db
 from app.auth import require_permission
 from app.security import require_csrf
@@ -11,6 +11,11 @@ from app.templating import templates
 from app.unit_of_work import atomic_write
 
 router=APIRouter(dependencies=[Depends(require_permission('view')),Depends(require_permission('export'))])
+
+
+def profile_settings():
+    try:return [presentation(configuration(c['version'])) for c in registry()['versions']],None
+    except ValueError as exc:return [],str(exc)
 
 
 @router.post('/api/cases/{case_id}/r3-artifacts/{artifact_id}/as2',dependencies=[Depends(require_permission('icsr_workflow'))])
@@ -44,7 +49,8 @@ def archive(case_id:str,dispatch_id:str,event_id:str,kind:str,db:Session=Depends
 def monitor(request:Request,db:Session=Depends(get_db)):
     rows=db.query(m.AS2Dispatch).order_by(m.AS2Dispatch.created_at.desc()).limit(50).all()
     unknown=db.query(m.AS2Event).filter(m.AS2Event.dispatch_id.is_(None)).order_by(m.AS2Event.created_at.desc()).limit(50).all()
-    return templates.TemplateResponse(request,'as2.html',dict(request=request,case=None,rows=[service.serialize(db,r) for r in rows],unknown=unknown,artifacts=[],selected=None,settings=[],config_error=None,key=str(uuid4()),active_page='cases'))
+    settings,error=profile_settings()
+    return templates.TemplateResponse(request,'as2.html',dict(request=request,case=None,rows=[service.serialize(db,r) for r in rows],unknown=unknown,artifacts=[],selected=None,settings=settings,config_error=error,key=str(uuid4()),active_page='cases'))
 
 
 @router.get('/api/as2/unmatched/{event_id}/{kind}')
@@ -62,9 +68,7 @@ def page(case_id:str,request:Request,artifact_id:str|None=None,db:Session=Depend
     if not case or case.is_deleted:raise HTTPException(404,'Случай не найден.')
     artifacts=db.query(m.IcsrExportArtifact).filter_by(case_id=case_id,locally_valid=True).order_by(m.IcsrExportArtifact.created_at.desc()).all()
     selected=service.r3_artifacts.artifact(db,case_id,artifact_id) if artifact_id else None
-    error=None;settings=[]
-    try:settings=[public(c) for c in registry()['versions']]
-    except ValueError as exc:error=str(exc)
+    settings,error=profile_settings()
     rows=db.query(m.AS2Dispatch).filter_by(case_id=case_id).order_by(m.AS2Dispatch.created_at.desc()).all()
     return templates.TemplateResponse(request,'as2.html',dict(request=request,case=case,rows=[service.serialize(db,r) for r in rows],unknown=[],artifacts=artifacts,selected=selected,settings=settings,config_error=error,key=str(uuid4()),active_page='cases'))
 

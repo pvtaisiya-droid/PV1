@@ -10,7 +10,7 @@ if __name__=='__main__' and any(not os.environ.get(k) for k in ('DATABASE_URL','
 from app import models as m,operations as op,as2_adapter
 from app.database import SessionLocal
 from app.concurrency import lock_snapshot_inputs
-from app.as2_settings import dumps
+from app.as2_settings import dumps,configuration,engine_sides
 
 
 def save_signal(db,key,facts,now=None):
@@ -21,7 +21,7 @@ def save_signal(db,key,facts,now=None):
 
 def collect_health():
     observations={}
-    for side in ('a','b'):
+    for side in engine_sides(configuration()):
         try:
             result=as2_adapter.call('status',side=side)
             observations['engine-'+side]=dict(available=True,engine_id=result['engine_id'],certificates=result.get('certificates',[]),outgoing_disabled=result.get('outgoing_disabled',False))
@@ -86,7 +86,7 @@ def evaluate(db,now=None,observations=None):
                     'Проверить АИС вручную и зарегистрировать источник результата.'+(' При выключенной автопубликации требуется действие сотрудника в АИС.' if pol and pol.autopublish=='disabled' else ''),severity='critical' if pub and pub.status=='problem' else 'warning')
     for cfg_version in {p.config_version for p in db.query(m.OpsPolicy).all()}:
         pol=op.policy(db,cfg_version);scope='config:'+cfg_version
-        for key in ('worker','engine-a','engine-b'):
+        for key in ('worker',)+tuple('engine-'+s for s in engine_sides(configuration(pol.config_version))):
             signal=db.get(m.OpsSignal,key)
             if not signal and (now-op.utc(pol.created_at)).total_seconds()<pol.health_seconds:continue
             facts=json.loads(signal.facts_json) if signal else {}
@@ -99,7 +99,6 @@ def evaluate(db,now=None,observations=None):
                     if remaining<=pol.certificate_days*86400:
                         add(scope,'certificate-'+cert['side'],pol.owner_id,'Сертификат истёк или приближается окончание срока','Публичный сертификат; окончание '+cert['expires_at'],
                             'Подготовить ротацию и сохранить старые ключи для поздних ответов; не отключать проверку срока.',policy=pol,severity='critical' if remaining<=0 else 'warning')
-    from app.as2_settings import configuration
     active_policy=op.policy(db,configuration()['version'])
     if active_policy:
         for event in db.query(m.AS2Event).filter(m.AS2Event.dispatch_id.is_(None),m.AS2Event.kind.in_(('mdn','ack','incoming','as2')),m.AS2Event.processing_state.in_(('unmatched','review'))):
