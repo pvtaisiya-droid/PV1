@@ -9,11 +9,14 @@ def inspect_archive(cfg):
 
     now = datetime.now(timezone.utc)
     ca = x509.load_pem_x509_certificate(Path(cfg['ca_file']).read_bytes())
-    if not ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
-        raise ValueError('archive_ca_required')
-    ca.verify_directly_issued_by(ca)
-    if not ca.extensions.get_extension_for_class(x509.KeyUsage).value.key_cert_sign:
-        raise ValueError('archive_ca_key_usage')
+    from app.rzn_transport import verify_own_self_signed
+    self_signed = verify_own_self_signed(cfg, archive=True) is not None
+    if not self_signed:
+        if not ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
+            raise ValueError('archive_ca_required')
+        ca.verify_directly_issued_by(ca)
+        if not ca.extensions.get_extension_for_class(x509.KeyUsage).value.key_cert_sign:
+            raise ValueError('archive_ca_key_usage')
 
     def public_bytes(key):
         return key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
@@ -25,8 +28,11 @@ def inspect_archive(cfg):
                     not_before=cert.not_valid_before_utc.isoformat(), not_after=cert.not_valid_after_utc.isoformat(),
                     validity_at_restore=state)
 
-    results = [status(ca, 'ca')]
-    for side in ('a', 'b'):
+    results = [status(ca, 'own_trust_anchor' if self_signed else 'ca')]
+    from app.as2_settings import engine_sides
+    sides=engine_sides(cfg)
+    if not sides:raise ValueError('Unsupported archive contour')
+    for side in sides:
         own = cfg[side]
         cert = x509.load_pem_x509_certificate(Path(own['cert_file']).read_bytes())
         cert.verify_directly_issued_by(ca)
@@ -44,4 +50,8 @@ def inspect_archive(cfg):
                 public_bytes(key.public_key()) != public_bytes(cert.public_key())):
             raise ValueError('archive_key_certificate_mismatch')
         results.append({**status(cert, side), 'chain_signature_verified': True, 'private_key_matches': True})
+    if cfg['contour']=='rzn_test':
+        from app.rzn_transport import verify_pinned_partner
+        cert=verify_pinned_partner(cfg,archive=True)
+        results.append({**status(cert,'b'),'pinned_signature_verified':True,'private_key_required':False})
     return results

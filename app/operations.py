@@ -119,7 +119,8 @@ def open_submission(db,case_id,artifact_id,payload):
     artifact=r3_artifacts.artifact(db,case_id,artifact_id);r3_artifacts.verified_bytes(artifact)
     if artifact.xml_sha256!=payload.expected_xml_sha256:raise HTTPException(409,'Артефакт изменился.')
     cfg=configuration(payload.config_version);envelope=json.loads(artifact.envelope_json)
-    if envelope['sender_id']!=cfg['xml_sender_id'] or envelope['receiver_id']!=cfg['xml_receiver_id'] or envelope['purpose']!='local_test':raise ValueError('Артефакт не соответствует локальному адресату.')
+    from app.as2_settings import artifact_purpose
+    if envelope['sender_id']!=cfg['xml_sender_id'] or envelope['receiver_id']!=cfg['xml_receiver_id'] or envelope['purpose']!=artifact_purpose(cfg):raise ValueError('Артефакт не соответствует адресату и назначению контура.')
     row=db.query(m.OpsSubmission).filter_by(artifact_id=artifact_id,contour=cfg['contour'],recipient=cfg['b']['as2_id']).one_or_none()
     if row:
         if row.config_version!=cfg['version']:raise HTTPException(409,'Для артефакта уже закреплена другая версия адресата.')

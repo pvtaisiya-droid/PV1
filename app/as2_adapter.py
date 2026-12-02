@@ -13,8 +13,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 def call(path,body=None,*,cfg=None,side='a'):
     cfg=cfg or configuration()
+    control=base_url(cfg,side)
     token=Path(cfg[side]['token_file']).read_text('ascii').strip()
-    request=Request(base_url(cfg,side)+'/control/'+path,
+    request=Request(control+'/control/'+path,
         data=json.dumps(body).encode() if body is not None else None,
         headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
     try:

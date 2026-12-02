@@ -12,7 +12,7 @@
 <label>XML ID отправителя (также отправитель пакета)<input class="form-control" name="sender_id" maxlength="100" required></label>
 <label>XML ID получателя (также получатель пакета)<input class="form-control" name="receiver_id" maxlength="100" required></label>
 <p>Введите реальные согласованные либо явно синтетические ID. Зарегистрированные параметры не подставляются; ID случая берутся только из ревизии.</p>
-<label>Назначение<select name="purpose" class="form-select"><option value="local_test">Локальная проверка</option><option value="manual_preparation">Подготовка к ручной выгрузке</option></select></label>
+<label>Назначение<select name="purpose" class="form-select"><option value="local_test">Локальная проверка</option><option value="manual_preparation">Подготовка к ручной выгрузке</option><option value="rzn_test">Внешний тестовый обмен РЗН (отдельное разрешение отправки)</option></select></label>
 <label>Сценарий<select name="scenario" class="form-select"><option value="initial">Первичное сообщение</option><option value="followup">Последующая информация (follow-up)</option></select></label>
 <label>Предшествующий локальный артефакт для follow-up<select name="previous_artifact_id" class="form-select"><option value="">Не выбран</option>{% for a in artifacts %}{% if a.locally_valid %}<option value="{{ a.id }}">{{ a.id }} · {{ a.created_at }}</option>{% endif %}{% endfor %}</select></label>
 <p>Выбор follow-up — содержательное решение; номер ревизии его не определяет. Предшествующий артефакт не доказывает подачу. Amendment/nullification в этом локальном сценарии не поддержаны.</p>

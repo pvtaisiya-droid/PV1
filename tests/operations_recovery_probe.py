@@ -62,7 +62,14 @@ def main():
             try:create(password=password,**args)
             except OSError:print('ACTIVE_BACKUP_REJECTED');return
             raise AssertionError('Active runtime backup unexpectedly accepted')
-        create(password=password,**args);print('COORDINATED_BACKUP_VERIFIED');return
+        create(password=password,**args)
+        # Exercise the original v1 manifest shape, before optional topology metadata existed.
+        from tools.integration_snapshot import verify
+        manifest_path=Path(args['destination'])/'manifest.json'
+        manifest=json.loads(manifest_path.read_text('utf-8'));assert manifest['format']=='pv1-integration-backup-1'
+        manifest.pop('contour',None);manifest.pop('engine_sides',None)
+        manifest_path.write_text(json.dumps(manifest),'utf-8');verify(Path(args['destination']))
+        print('COORDINATED_BACKUP_VERIFIED');return
     if command=='uncertain':
         from app.as2_engine import Engine,database
         engine=Engine(args['config'],'a');cfg=engine.cfg()

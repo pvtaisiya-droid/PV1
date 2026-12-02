@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -27,12 +28,22 @@ SOURCE_FILES = {
     "requirements-dev.txt", "requirements-dev.lock.txt", "run.py",
     "start.ps1", "start.cmd", "open-ais-rzn.cmd",
     "tools/as2-requirements.lock.txt", "config/as2-contours.example.json",
+    "config/rzn-test.example.json", "config/certificates/rzn-test-2026-2027.pem",
+    "config/certificates/rzn-test-2026-2027.source.json",
 }
 
 
 def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def public_certificate_only(path):
+    raw=Path(path).read_bytes()
+    blocks=re.findall(rb'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',raw,re.S)
+    remainder=raw
+    for block in blocks:remainder=remainder.replace(block,b'',1)
+    if not blocks or remainder.strip():raise ValueError('Public certificate component contains non-certificate data')
 
 
 def write_json(path: Path, value: object) -> None:
@@ -112,6 +123,9 @@ def source_files(root: Path) -> tuple[list[str], list[str]]:
                         (path.suffix == ".md" or name == "docs/contract_import.schema.json")))
         if path.suffix in {".log", ".db", ".sqlite", ".sqlite3", ".pyc"}:
             selected = False
+        if (path.suffix.lower() in {'.key','.pem','.p12','.pfx','.pass','.token','.cer','.crt'}
+                or path.name=='.env') and name not in SOURCE_FILES:
+            selected = False
         if any(part.startswith(".tmp-") or part == "__pycache__" for part in path.parts):
             selected = False
         (included if selected else excluded).append(name)
@@ -137,12 +151,14 @@ def create_snapshot(root: Path, database: Path, storage: Path, destination: Path
     before_storage = inventory(storage)
     with closing(readonly(database)) as source, closing(sqlite3.connect(destination / "database.sqlite3")) as target:
         source.backup(target)
+        target.execute('PRAGMA journal_mode=DELETE')  # only the copied DB; no sidecars on archive reads
     shutil.copytree(storage, destination / "storage")
     included, excluded = source_files(root)
     for name in included:
         source = root / name
         if not source.resolve().is_relative_to(root) or source.is_symlink():
             raise ValueError("Source links are not supported")
+        if name.startswith('config/certificates/') and source.suffix=='.pem':public_certificate_only(source)
         target = destination / "source" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
