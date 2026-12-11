@@ -1,18 +1,28 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import dra_archive_toggle, dra_label with context %}
+{% from "_psur_card.html" import card_header %}
 {% block title %}{{ _('PSUR / PBRER') }} - {{ _('PV System') }}{% endblock %}
 
 {% block content %}
+{% set managed = workspace_report and (workspace_report.scope is not none or workspace_report.latest or workspace_report.historical_facts) %}
+{% if uses_card %}
+<link rel="stylesheet" href="/static/psur_workspace.css?v=3">
+{% set base = '/psur/reports/' ~ report.number %}
+<div class="psur-workspace">
+{{ card_header(report, holder, inn, day, period, stage, report_label, 'preparation') }}
+{% endif %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
+        {% if uses_card %}<h2 class="h5 mb-1">Подготовка ПООБ</h2>{% else %}
         <h1 class="h3 mb-1">{{ plan.active_substance.substance_name if plan.active_substance else _('PSUR / PBRER') }}</h1>
         <div class="text-secondary small">{{ _(plan.psur_type) }} / {{ _(plan.status) }} / {{ plan.reporting_period_start }} - {{ plan.reporting_period_end }}</div>
+        {% endif %}
     </div>
     <div class="d-flex flex-wrap gap-2">
         {% if has_permission('export') %}
         <a class="btn btn-outline-secondary btn-sm icon-button" href="/api/psur/{{ plan.id }}/summary.rtf"><i data-lucide="file-down"></i><span>{{ _('Summary') }}</span></a>
-        <a class="btn btn-outline-secondary btn-sm icon-button" href="/api/psur/{{ plan.id }}/cases/export.csv"><i data-lucide="table"></i><span>{{ _('Cases CSV') }}</span></a>
         {% endif %}
-        <a class="btn btn-outline-secondary btn-sm icon-button" href="/psur"><i data-lucide="arrow-left"></i><span>{{ _('Back') }}</span></a>
+        {% if not uses_card %}<a class="btn btn-outline-secondary btn-sm icon-button" href="/psur"><i data-lucide="arrow-left"></i><span>{{ _('Back') }}</span></a>{% endif %}
     </div>
 </div>
 
@@ -22,31 +32,33 @@
 {% if error %}
 <div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>
 {% endif %}
-{% if validation %}
+{% if validation and request.query_params.get('delete') != '1' %}
 <div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>
 {% endif %}
 
 <ul class="nav nav-tabs mb-3" id="psurTabs" role="tablist">
+    {% if not uses_card %}
     <li class="nav-item" role="presentation"><button class="nav-link active" id="general-tab" data-bs-toggle="tab" data-bs-target="#general" type="button" role="tab">{{ _('General information') }}</button></li>
     <li class="nav-item" role="presentation"><button class="nav-link" id="products-tab" data-bs-toggle="tab" data-bs-target="#products" type="button" role="tab">{{ _('Products') }}</button></li>
-    <li class="nav-item" role="presentation"><button class="nav-link" id="cases-tab" data-bs-toggle="tab" data-bs-target="#cases" type="button" role="tab">{{ _('ICSR cases') }}</button></li>
+    {% endif %}
+    <li class="nav-item" role="presentation"><button class="nav-link{{ ' active' if uses_card }}" id="cases-tab" data-bs-toggle="tab" data-bs-target="#cases" type="button" role="tab">{{ _('ICSR cases') }}</button></li>
     <li class="nav-item" role="presentation"><button class="nav-link" id="partner-requests-tab" data-bs-toggle="tab" data-bs-target="#partner-requests" type="button" role="tab">{{ _('Partner requests') }}</button></li>
     <li class="nav-item" role="presentation"><button class="nav-link" id="sections-tab" data-bs-toggle="tab" data-bs-target="#sections" type="button" role="tab">{{ _('Report sections') }}</button></li>
-    <li class="nav-item" role="presentation"><button class="nav-link" id="documents-tab" data-bs-toggle="tab" data-bs-target="#documents" type="button" role="tab">{{ _('Documents') }}</button></li>
+    <li class="nav-item" role="presentation"><button class="nav-link" id="documents-tab" data-bs-toggle="tab" data-bs-target="#documents" type="button" role="tab">{{ 'Рабочие материалы' if uses_card else _('Documents') }}</button></li>
     <li class="nav-item" role="presentation"><button class="nav-link" id="tasks-tab" data-bs-toggle="tab" data-bs-target="#tasks" type="button" role="tab">{{ _('Tasks') }}</button></li>
-    {% if has_permission('audit_view') %}
+    {% if not uses_card and has_permission('audit_view') %}
     <li class="nav-item" role="presentation"><button class="nav-link" id="audit-tab" data-bs-toggle="tab" data-bs-target="#audit" type="button" role="tab">{{ _('Audit trail') }}</button></li>
     {% endif %}
 </ul>
 
 <div class="tab-content">
-    <div class="tab-pane fade show active" id="general" role="tabpanel" aria-labelledby="general-tab" tabindex="0">
+    <div class="tab-pane fade{{ ' show active' if not uses_card }}" id="general" role="tabpanel" aria-labelledby="general-tab" tabindex="0">
         <div class="row g-4">
             <div class="col-lg-8">
                 <section class="surface">
                     <div class="d-flex justify-content-between align-items-center gap-2 mb-3" data-psur-view>
                         <h2 class="h6 section-title mb-0">{{ _('General information') }}</h2>
-                        {% if has_permission('edit') %}
+                        {% if not managed and has_permission('edit') %}
                         <button class="btn btn-outline-primary btn-sm icon-button" type="button" data-psur-edit-toggle aria-controls="psur-detail-edit" aria-expanded="false">
                             <i data-lucide="pencil"></i><span>{{ _('Edit') }}</span>
                         </button>
@@ -58,13 +70,14 @@
                         <dt class="col-sm-4">{{ _('Type') }}</dt><dd class="col-sm-8">{{ _(plan.psur_type) }}</dd>
                         <dt class="col-sm-4">{{ _('Frequency') }}</dt><dd class="col-sm-8">{{ plan.frequency or "" }}</dd>
                         <dt class="col-sm-4">{{ _('Reporting period') }}</dt><dd class="col-sm-8">{{ plan.reporting_period_start }} - {{ plan.reporting_period_end }}</dd>
-                        <dt class="col-sm-4">{{ _('Data lock point') }}</dt><dd class="col-sm-8">{{ plan.data_lock_point }}</dd>
+                        <dt class="col-sm-4">{{ _('Data lock point') }}</dt><dd class="col-sm-8">{{ plan.data_lock_point or '—' }}</dd>
+                        <dt class="col-sm-4">{{ _('International registration date (IBD)') }}</dt><dd class="col-sm-8">{{ plan.international_registration_date.strftime('%d.%m.%Y') if plan.international_registration_date else '—' }}</dd>
                         <dt class="col-sm-4">{{ _('Internal due') }}</dt><dd class="col-sm-8">{{ plan.due_date_internal or "" }}</dd>
                         <dt class="col-sm-4">{{ _('Submission due') }}</dt><dd class="col-sm-8">{{ plan.due_date_submission or "" }}</dd>
                         <dt class="col-sm-4">{{ _('Responsible') }}</dt><dd class="col-sm-8">{{ plan.responsible_user.full_name if plan.responsible_user else "" }}</dd>
                         <dt class="col-sm-4">{{ _('Reviewer') }}</dt><dd class="col-sm-8">{{ plan.reviewer_user.full_name if plan.reviewer_user else "" }}</dd>
                     </dl>
-                    {% if has_permission('edit') %}
+                    {% if not managed and has_permission('edit') %}
                     <div id="psur-detail-edit" hidden>
                         <form class="row g-3" method="post" action="/psur/{{ plan.id }}">
                             <input type="hidden" name="expected_version" value="{{ plan.version }}">
@@ -119,7 +132,7 @@
                 </section>
             </div>
             <div class="col-lg-4">
-                {% if has_permission('edit') or has_permission('approve') %}
+                {% if not managed and (has_permission('edit') or has_permission('approve')) %}
                 <section class="surface mb-4">
                     <h2 class="h6 section-title">{{ _('Change status') }}</h2>
                     <form class="row g-3" method="post" action="/psur/{{ plan.id }}/status">
@@ -144,10 +157,13 @@
                 {% endif %}
             </div>
         </div>
+        {% if not uses_card and has_permission('soft_delete') %}
+        <div class="mt-4">{% include "_psur_delete.html" %}</div>
+        {% endif %}
     </div>
 
     <div class="tab-pane fade" id="products" role="tabpanel" aria-labelledby="products-tab" tabindex="0">
-        {% if has_permission('create') or has_permission('edit') %}
+        {% if not managed and (has_permission('create') or has_permission('edit')) %}
         <section class="surface mb-4">
             <h2 class="h6 section-title">{{ _('Add product') }}</h2>
             <form class="row g-3" method="post" action="/psur/{{ plan.id }}/products">
@@ -185,7 +201,7 @@
         </section>
     </div>
 
-    <div class="tab-pane fade" id="cases" role="tabpanel" aria-labelledby="cases-tab" tabindex="0">
+    <div class="tab-pane fade{{ ' show active' if uses_card }}" id="cases" role="tabpanel" aria-labelledby="cases-tab" tabindex="0">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <div class="text-secondary small">{{ plan.psur_cases|length }} {{ _('records') }}</div>
             <div class="d-flex flex-wrap gap-2">
@@ -195,9 +211,6 @@
                     <input type="hidden" name="expected_version" value="{{ plan.version }}">
                     <button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="search"></i><span>{{ _('Find ICSR cases for this PSUR') }}</span></button>
                 </form>
-                {% endif %}
-                {% if has_permission('export') %}
-                <a class="btn btn-outline-secondary btn-sm icon-button" href="/api/psur/{{ plan.id }}/cases/export.csv"><i data-lucide="download"></i><span>{{ _('CSV') }}</span></a>
                 {% endif %}
             </div>
         </div>
@@ -240,13 +253,21 @@
             <form class="row g-3" method="post" action="/psur/{{ plan.id }}/partner-requests">
 <input type="hidden" name="expected_inputs" value="{{ input_snapshot }}">
                 <input type="hidden" name="expected_version" value="{{ plan.version }}">
-                <div class="col-lg-5">
+                <div class="col-lg-5" data-dra-picker>
                     <label class="form-label">{{ _('Partners') }}</label>
                     <div class="small-check-grid">
-                        {% for partner in partners %}
-                        <label class="form-check"><input class="form-check-input" type="checkbox" name="partner_ids" value="{{ partner.id }}"> {{ partner.partner_name }}</label>
+                        {% for partner in partners if partner.partner_type != 'archive' %}
+                        <label class="form-check"><input class="form-check-input" type="checkbox" name="partner_ids" value="{{ partner.id }}"> {{ dra_label(partner) }}</label>
                         {% endfor %}
                     </div>
+                    {{ dra_archive_toggle('psur-archived-partners') }}
+                    <fieldset id="psur-archived-partners" data-dra-archived-group hidden disabled>
+                        <div class="small-check-grid">
+                            {% for partner in partners if partner.partner_type == 'archive' %}
+                            <label class="form-check"><input class="form-check-input" type="checkbox" name="partner_ids" value="{{ partner.id }}"> {{ dra_label(partner) }}</label>
+                            {% endfor %}
+                        </div>
+                    </fieldset>
                 </div>
                 <div class="col-md-2">
                     <label class="form-label">{{ _('Request type') }}</label>
@@ -266,7 +287,12 @@
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <h2 class="h6 section-title mb-0">{{ _('Partner requests') }}</h2>
                 {% if has_permission('export') %}
-                <a class="btn btn-outline-secondary btn-sm icon-button" href="/api/psur/{{ plan.id }}/partner-requests/export.csv"><i data-lucide="download"></i><span>{{ _('CSV') }}</span></a>
+                <div class="d-flex flex-wrap gap-2">
+                    <a class="btn btn-outline-secondary btn-sm icon-button" href="/api/psur/{{ plan.id }}/cases/tabulation.xlsx">
+                        <i data-lucide="download"></i><span>Выгрузить сводку реакций XLSX</span>
+                    </a>
+                    <a class="btn btn-outline-secondary btn-sm icon-button" href="/api/psur/{{ plan.id }}/partner-requests/export.csv"><i data-lucide="download"></i><span>{{ _('CSV') }}</span></a>
+                </div>
                 {% endif %}
             </div>
             <div class="table-responsive">
@@ -336,7 +362,7 @@
                 <table class="table table-hover align-middle">
                     <thead><tr><th>{{ _('Code') }}</th><th>{{ _('Section') }}</th><th>{{ _('Status') }}</th><th>{{ _('Assigned') }}</th><th>{{ _('Reviewer') }}</th><th>{{ _('GPT') }}</th><th>{{ _('Confirmed') }}</th><th>{{ _('Actions') }}</th></tr></thead>
                     <tbody>
-                    {% for section in plan.sections|sort(attribute="section_code") %}
+                    {% for section in plan.sections %}
                     <tr>
                         <td>{{ section.section_code }}</td>
                         <td class="fw-medium">{{ _(section.section_title) }}</td>
@@ -412,6 +438,11 @@
     </div>
 
     <div class="tab-pane fade" id="documents" role="tabpanel" aria-labelledby="documents-tab" tabindex="0">
+        {% if uses_card %}
+        {% include "_psur_materials.html" %}
+        <details class="surface mt-3">
+            <summary>Ранее внесённые сведения о документах</summary>
+        {% endif %}
         {% if has_permission('upload') or has_permission('create') %}
         <section class="surface mb-4">
             <h2 class="h6 section-title">{{ _('Add document') }}</h2>
@@ -448,6 +479,7 @@
                 </table>
             </div>
         </section>
+        {% if uses_card %}</details>{% endif %}
     </div>
 
     <div class="tab-pane fade" id="tasks" role="tabpanel" aria-labelledby="tasks-tab" tabindex="0">
@@ -490,7 +522,7 @@
         </section>
     </div>
 
-    {% if has_permission('audit_view') %}
+    {% if not uses_card and has_permission('audit_view') %}
     <div class="tab-pane fade" id="audit" role="tabpanel" aria-labelledby="audit-tab" tabindex="0">
         <section class="surface">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -524,6 +556,7 @@
     </div>
     {% endif %}
 </div>
+{% if uses_card %}</div>{% endif %}
 
 <script>
     document.querySelectorAll("[data-psur-edit-toggle]").forEach((button) => {
@@ -546,14 +579,15 @@
         });
     });
 
-    (function () {
-        if (!window.location.hash || !window.bootstrap) {
-            return;
-        }
-        const trigger = document.querySelector(`[data-bs-target="${window.location.hash}"]`);
-        if (trigger) {
+    function openPreparationSection() {
+        const target = window.location.hash;
+        const trigger = Array.from(document.querySelectorAll("#psurTabs [data-bs-target]"))
+            .find((button) => button.dataset.bsTarget === target);
+        if (trigger && window.bootstrap) {
             window.bootstrap.Tab.getOrCreateInstance(trigger).show();
         }
-    })();
+    }
+    document.addEventListener("DOMContentLoaded", openPreparationSection);
+    window.addEventListener("hashchange", openPreparationSection);
 </script>
 {% endblock %}

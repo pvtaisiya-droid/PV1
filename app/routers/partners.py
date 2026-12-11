@@ -8,23 +8,22 @@ from app import crud, schemas
 from app.auth import require_any_permission
 from app.concurrency import require_version
 from app.database import get_db
-from app.pagination import paginate_items
 from app.routers.partner_onboarding import onboarding_status_rows
 from app.templating import templates
 from app.ui_helpers import active_filters, contains_search, redirect_with_message
 
 
 router = APIRouter()
-PARTNER_STATUS_OPTIONS = ["fn", "registration_in_progress", "archive"]
 PARTNER_RECONCILIATION_FREQUENCY_OPTIONS = ["monthly", "quarterly", "not_conducted"]
 FLASH_QUERY_PARAMS = {"message", "error", "validation"}
+PARTNER_LIST_TRANSIENT_PARAMS = FLASH_QUERY_PARAMS | {"page", "per_page"}
 
 
 def current_partners_url(request: Request) -> str:
     query_params = [
         (key, value)
         for key, value in request.query_params.multi_items()
-        if key not in FLASH_QUERY_PARAMS
+        if key not in PARTNER_LIST_TRANSIENT_PARAMS
     ]
     query = urlencode(query_params)
     return f"{request.url.path}?{query}" if query else request.url.path
@@ -50,8 +49,6 @@ def partners_page(
     search: str | None = None,
     status_filter: str | None = None,
     reconciliation_frequency_filter: str | None = None,
-    page: int = 1,
-    per_page: int | None = None,
     db: Session = Depends(get_db),
 ):
     all_partners = crud.list_partners(db)
@@ -75,19 +72,17 @@ def partners_page(
             reconciliation_frequency_filter=reconciliation_frequency_filter,
         ),
     }
-    page_partners, pagination = paginate_items(partners, page, per_page)
     return templates.TemplateResponse(
         request,
         "partners.html",
         {
             "request": request,
-            "partners": page_partners,
-            "status_options": PARTNER_STATUS_OPTIONS,
+            "partners": partners,
+            "status_options": schemas.PARTNER_STATUS_OPTIONS,
             "reconciliation_frequency_options": PARTNER_RECONCILIATION_FREQUENCY_OPTIONS,
             "filters": filters,
             "total_count": len(all_partners),
             "filtered_count": len(partners),
-            "pagination": pagination,
             "message": request.query_params.get("message"),
             "error": request.query_params.get("error"),
             "validation": request.query_params.get("validation"),
@@ -265,6 +260,7 @@ def partner_detail_page(
             "request": request,
             "active_page": "partners",
             "partner": partner,
+            "status_options": schemas.PARTNER_STATUS_OPTIONS,
             "edit_mode": edit,
             "contacts": contacts,
             "accounting_contact_versions": {contact.id: contact.version for contact in contacts},

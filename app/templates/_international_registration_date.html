@@ -1,0 +1,36 @@
+{% macro date_input_row(value='', form_id='') -%}
+<div class="d-flex gap-2" data-registration-date-row>
+    <input class="form-control form-control-sm" type="date" name="international_registration_dates" aria-label="{{ _('International registration date (IBD)') }}" value="{{ value }}"{% if form_id %} form="{{ form_id }}"{% endif %}>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-remove-registration-date hidden>{{ _('Remove') }}</button>
+</div>
+{%- endmacro %}
+
+{% macro date_inputs(dates=[], form_id='') -%}
+<div data-registration-date-list>
+    <div class="form-label">{{ _('International registration dates (IBD)') }}</div>
+    <input type="hidden" name="international_registration_dates" value=""{% if form_id %} form="{{ form_id }}"{% endif %}>
+    <div class="d-grid gap-2" data-registration-date-rows>
+        {% for row in dates %}{{ date_input_row(row.registration_date, form_id) }}{% else %}{{ date_input_row(form_id=form_id) }}{% endfor %}
+    </div>
+    <template>{{ date_input_row(form_id=form_id) }}</template>
+    <button class="btn btn-outline-secondary btn-sm mt-2" type="button" data-add-registration-date hidden>{{ _('Add international registration date') }}</button>
+</div>
+{%- endmacro %}
+
+{% macro date_select(substances, field_id, choice=none, compact=false, label=none, placeholder=none) -%}
+<label class="form-label" for="{{ field_id }}">{{ label or _('International registration date (IBD)') }}</label>
+<select class="form-select{% if compact %} form-select-sm{% endif %}" id="{{ field_id }}" name="international_registration_date_id" data-registration-date-select>
+    <option value="{{ 'none' if compact else '' }}">{{ placeholder or _('None') }}</option>
+    {% if choice %}<option value="{{ choice.id }}" selected>{{ choice.registration_date.strftime('%d.%m.%Y') }}</option>{% endif %}
+</select>
+<template>
+    {% if choice and not choice.is_shared %}
+    <option value="{{ choice.id }}" data-substance-id="{{ choice.substance_id }}">{{ choice.registration_date.strftime('%d.%m.%Y') }}</option>
+    {% endif %}
+    {% for substance in substances %}
+        {% for row in substance.international_registration_dates %}
+        <option value="{{ row.id }}" data-substance-id="{{ substance.id }}">{{ row.registration_date.strftime('%d.%m.%Y') }}</option>
+        {% endfor %}
+    {% endfor %}
+</template>
+{%- endmacro %}

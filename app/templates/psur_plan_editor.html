@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% from "_dra_select.html" import dra_select, dra_archive_toggle, dra_label with context %}
+{% block title %}План ПООБ — {{ _('PV System') }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/psur_workspace.css?v=3">
+<div class="psur-workspace">
+    <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h1 class="h3 mb-0">{% if report %}Изменить запись плана · {{ report_label(report) }}{% elif origin == 'ready' %}Загрузить ПООБ вне плана{% elif origin == 'reports' %}Добавить отчёт ПООБ{% elif origin == 'add' %}Добавить период по графику{% else %}Составить план{% endif %}</h1>
+        <a class="btn btn-outline-secondary btn-sm" href="/psur{% if selected %}?holder={{ selected.id|urlencode }}{% if origin == 'add' or report %}&amp;expand=true{% endif %}{% endif %}">К плану</a>
+    </header>
+    {% include "_psur_messages.html" %}
+    {% if not report %}
+    {% set show_archive = include_archived or (selected and selected.partner_type == 'archive') %}
+    <form class="surface psur-filters mb-3" method="get" action="/psur/plans/new" data-dra-picker>
+        <input type="hidden" name="origin" value="{{ origin }}">
+        {% if selected_substance %}<input type="hidden" name="substance" value="{{ selected_substance }}">{% endif %}
+        <label>Поиск держателя РУ <input type="search" class="form-control form-control-sm" data-psur-holder-search placeholder="Название или код партнёра"></label>
+        <label for="psur-plan-holder">Держатель РУ
+            {{ dra_select(holders, 'psur-plan-holder', 'holder', 'Выберите держателя', selected.id if selected else '', compact=true, required=true, include_archived=show_archive, show_code=true) }}
+        </label>
+        <button type="submit" class="btn btn-outline-primary btn-sm">Показать МНН</button>
+        <div class="psur-holder-archive">
+            {{ dra_archive_toggle('psur-plan-holder', name='include_archived', checked=show_archive) }}
+        </div>
+    </form>
+    {% endif %}
+    {% if selected and groups %}
+    <form method="post" class="surface" action="{% if report %}/psur/plans/{{ report.number }}/edit{% else %}/psur/plans/new{% endif %}"{% if origin == 'ready' %} enctype="multipart/form-data"{% endif %}>
+        <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+        {% if report %}
+        <div class="mb-3"><strong>{{ dra_label(selected) }}</strong> <span class="text-secondary">{{ selected.partner_code }}</span></div>
+        <input type="hidden" name="expected_version" value="{{ report.plan.version }}">
+        <div class="psur-filters mb-3">
+            <label>Причина редактирования <select class="form-select form-select-sm" name="reason" required>
+                <option value="">Выберите причину</option>{% for reason in reasons %}<option>{{ reason }}</option>{% endfor %}
+            </select></label>
+            <label>Пояснение <input class="form-control form-control-sm" name="explanation" maxlength="1000"></label>
+        </div>
+        {% else %}
+        <input type="hidden" name="holder_id" value="{{ selected.id }}">
+        <input type="hidden" name="origin" value="{{ origin }}">
+        {% if selected_substance %}<input type="hidden" name="selected_substance" value="{{ selected_substance }}">{% endif %}
+        <h2 class="h5 mb-3">МНН и РУ · {{ dra_label(selected) }}</h2>
+        {% if origin == 'ready' %}
+        <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="archived" value="true" data-psur-archive{% if not has_permission('upload') %} checked{% endif %}> Архивный</label>
+        <p class="small text-secondary" data-help-hint data-psur-archive-help hidden>Для архивного ПООБ достаточно выбрать МНН. Укажите известные даты, номер и состав. Если состав неизвестен, снимите отметки с РУ.</p>
+        {% endif %}
+        {% endif %}
+        {% for group in groups %}
+        {% set prefix = group.id ~ '-' %}
+        <section class="psur-plan-entry">
+            {% if report %}<h2 class="h6">{{ group.name }}</h2>
+            {% else %}<label class="d-flex align-items-center gap-2"><input type="checkbox" class="form-check-input mt-0" name="include" value="{{ group.id }}" data-psur-include{% if group.id == selected_substance %} checked{% endif %}><strong>{{ group.name }}</strong></label>{% endif %}
+            <fieldset{% if not report and group.id != selected_substance %} hidden disabled{% endif %}>
+                <legend class="mt-2 mb-1 small">РУ, формы и дозировки</legend>
+                {% for item in group.choices %}
+                <label class="form-check mb-1">
+                    <input class="form-check-input" type="checkbox" name="{{ prefix }}scope" value="{{ item.key }}"{% if not report or item.key in group.selected %} checked{% endif %}>
+                    <span class="form-check-label">{{ item.product_name }} · {{ item.registration or 'РУ не указано' }}{% if item.form %} · {{ item.form }}{% endif %}</span>
+                </label>
+                {% endfor %}
+                {% if not report and origin != 'ready' and group.choices|length > 1 %}
+                <div class="d-flex flex-wrap gap-3 my-2">
+                    <label class="form-check"><input class="form-check-input" type="radio" name="{{ prefix }}scope-mode" value="separate"{% if origin != 'reports' %} checked{% endif %}> Отдельный отчёт на каждую выбранную позицию</label>
+                    <label class="form-check"><input class="form-check-input" type="radio" name="{{ prefix }}scope-mode" value="together"{% if origin == 'reports' %} checked{% endif %}> Один общий отчёт</label>
+                </div>
+                {% endif %}
+                <div class="psur-filters mt-3">
+                    <label>Начало периода <input class="form-control form-control-sm" name="{{ prefix }}start" type="date" value="{{ report.plan.reporting_period_start if report else '' }}" required data-psur-archive-required></label>
+                    <label>Конец периода <input class="form-control form-control-sm" name="{{ prefix }}end" type="date" value="{{ report.plan.reporting_period_end if report else '' }}" required data-psur-archive-required></label>
+                    <label>Дата отсечения данных <input class="form-control form-control-sm" name="{{ prefix }}cutoff" type="date" value="{{ report.plan.data_lock_point if report else '' }}"></label>
+                    <label>Плановая дата подачи <input class="form-control form-control-sm" name="{{ prefix }}due" type="date" value="{{ report.plan.due_date_submission or '' if report else '' }}"{% if origin != 'ready' %} required{% endif %}></label>
+                    <label>МДР <input class="form-control form-control-sm" name="{{ prefix }}birth" type="date" value="{{ report.international_birth_date or '' if report else '' }}"></label>
+                    {% if not report %}
+                    <label>Номер ПООБ (первый, если отчётов несколько)
+                        <input name="{{ prefix }}number" type="number" min="1" max="999999" step="1" class="form-control form-control-sm" value="{{ group.suggested_number or '' }}" data-psur-number required data-psur-archive-required>
+                        <small class="d-block">{{ 'Предложен следующий после последнего известного номера.' if group.suggested_number else 'Подтверждённого номера по этому МНН в базе пока нет.' }}</small>
+                        <small class="d-block" data-psur-number-preview aria-live="polite"></small>
+                    </label>
+                    {% endif %}
+                </div>
+                <label class="d-block mt-3">Примечание <textarea class="form-control form-control-sm" name="{{ prefix }}note" rows="2" maxlength="1000">{{ report.plan_note or '' if report else '' }}</textarea></label>
+            </fieldset>
+        </section>
+        {% endfor %}
+        {% if not report %}
+        <label class="form-check mt-3" data-psur-number-confirmation><input class="form-check-input" type="checkbox" name="confirm_numbers" value="true" required data-psur-archive-required> Подтверждаю номера новых ПООБ</label>
+        {% endif %}
+        {% if origin == 'ready' %}
+        <div class="psur-filters mt-3">
+            {% if has_permission('upload') %}<label>Файл готового ПООБ <input class="form-control form-control-sm" type="file" name="file" required data-psur-archive-required></label>{% endif %}
+            <label>Основание создания вне плана <textarea class="form-control form-control-sm" name="outside_reason" maxlength="1000" required data-psur-archive-required></textarea></label>
+        </div>
+        {% endif %}
+        <button class="btn btn-primary btn-sm mt-3" type="submit">{{ 'Сохранить готовый ПООБ' if origin == 'ready' else 'Сохранить план' }}</button>
+    </form>
+    {% elif selected %}
+    <p class="surface text-secondary">У держателя нет препаратов со связанными действующими веществами.</p>
+    {% elif report %}
+    <p class="surface text-secondary">У записи должен быть указан держатель.</p>
+    {% endif %}
+</div>
+<script src="/static/psur_workspace.js?v=5" defer></script>
+{% endblock %}

@@ -1,0 +1,50 @@
+{% from "_registration_replacement.html" import replacement_picker with context %}
+<form class="row g-3" method="post" action="/products/{{ product.id }}/registrations">
+    <input type="hidden" name="add_registration" value="true">
+    <input type="hidden" name="expected_version" value="{{ product.version }}">
+    <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="ru-number">{{ _('Registration certificate number') }}</label>
+        <input class="form-control" id="ru-number" name="registration_number" value="{{ form_values.registration_number or '' }}" placeholder="ЛП-000000" required>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="ru-status">{{ _('Status') }}</label>
+        <select class="form-select" id="ru-status" name="status">
+            {% for status in registration_status_options %}
+            <option value="{{ status }}"{% if status == form_values.get('status', 'active') %} selected{% endif %}>{{ _(status) }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="ru-date">{{ _('Registration date') }}</label>
+        <input class="form-control" id="ru-date" type="date" name="registration_date" value="{{ form_values.registration_date or '' }}">
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="ru-valid-until">{{ _('Valid until') }}</label>
+        <input class="form-control" id="ru-valid-until" type="date" name="valid_until" value="{{ form_values.valid_until or '' }}">
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="ru-holder">{{ _('Registration holder') }}</label>
+        <input class="form-control" id="ru-holder" name="holder" value="{{ form_values.holder or '' }}">
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="ru-country">{{ _('Country') }}</label>
+        <input class="form-control" id="ru-country" name="country_code" value="{{ form_values.country_code or '' }}">
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="ru-dosage-form">{{ _('Dosage form') }}</label>
+        <input class="form-control" id="ru-dosage-form" name="dosage_form" value="{{ form_values.get('dosage_form', dosage_form_label(product)) or '' }}">
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="ru-strength">{{ _('Strength') }}</label>
+        <input class="form-control" id="ru-strength" name="strength" value="{{ form_values.get('strength', product.strength) or '' }}">
+    </div>
+    <div class="col-12">
+        <label class="form-label" for="ru-comment">{{ _('Comment') }}</label>
+        <textarea class="form-control" id="ru-comment" name="comment" rows="2">{{ form_values.comment or '' }}</textarea>
+    </div>
+    <div class="col-12">{{ replacement_picker(replacement_options, form_values.replaces_registration_id) }}</div>
+    <div class="col-12 d-flex flex-wrap gap-2">
+        <button class="btn btn-primary icon-button" type="submit"><i data-lucide="save"></i><span>{{ _('Save') }}</span></button>
+        <a class="btn btn-outline-secondary" href="/products/{{ product.id }}#product-group-ru">{{ _('Cancel') }}</a>
+    </div>
+</form>

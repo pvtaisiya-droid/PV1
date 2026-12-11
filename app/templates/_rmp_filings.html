@@ -1,0 +1,68 @@
+<section class="rmp-panel">
+    <h2>{{ _('Решения по государствам') }}</h2>
+    <ul class="rmp-rows">
+    {% for country in version.markets %}
+        {% set filing = latest_filings.get(country) %}
+        {% set decision = filing.decision if filing else none %}
+        <li class="rmp-country">
+            <strong>{{ _(rmp.COUNTRIES[country]) }}</strong>
+            {% if decision %}{{ badge(rmp.DECISIONS[decision.result], decision.result) }}
+            {% elif filing %}{{ badge(rmp.STATUSES.submitted, 'submitted') }}
+            {% else %}{{ badge('Подача не зарегистрирована', 'draft') }}{% endif %}
+        </li>
+    {% endfor %}
+    </ul>
+</section>
+{% if filing_countries and version.phase == 'ready' and can_edit %}
+<details class="rmp-panel" {% if failed_action == 'filing' %}open{% endif %}>
+    <summary>{{ _('Зарегистрировать фактическую подачу') }}</summary>
+    <form class="rmp-form" action="/rmp/{{ card.id }}/filing" method="post" enctype="multipart/form-data">
+        {{ hidden(request, card, version) }}
+        {% set values = submitted if failed_action == 'filing' else {} %}
+        {{ select('Государство', 'country', filing_countries, values.get('country')) }}
+        {{ field('Дата фактической подачи', 'date', values.get('date', today), 'date', true, today) }}
+        {{ field('Идентификатор подачи', 'reference', values.get('reference'), required=true) }}
+        {{ select('Канал', 'channel', rmp.CHANNELS.items(), values.get('channel')) }}
+        {% if can_upload %}{{ field('Подтверждение подачи', 'proof', type='file') }}{% endif %}
+        {{ button('Зарегистрировать подачу') }}
+    </form>
+</details>
+{% endif %}
+<section class="rmp-panel">
+    <h2>{{ _('Журнал подач') }}</h2>
+    {% if not version.filings %}<p class="rmp-empty">{{ _('Подач по версии пока нет.') }}</p>{% endif %}
+    <ul class="rmp-rows">
+    {% for filing in version.filings|reverse %}
+        <li>
+            <strong>{{ _(rmp.COUNTRIES[filing.country]) }} · {{ filing.reference }}</strong>
+            <small>{{ rmp_date(filing.date) }} · {{ _(rmp.CHANNELS[filing.channel]) }} ·
+                <a href="{{ card_url(card, version, 'pack') }}#pack-{{ filing.pack_id }}">{{ _('Комплект подачи') }}</a>
+            </small>
+            {% if filing.proof %}{{ file_link(card, filing.proof) }}{% endif %}
+            {% if filing.decision %}
+                {% set decision = filing.decision %}
+                <p class="rmp-note">{{ badge(rmp.DECISIONS[decision.result], decision.result) }}
+                    {{ rmp_date(decision.date) }} · {{ decision.reference }}</p>
+                {% if decision.note %}<p class="rmp-note">{{ decision.note }}</p>{% endif %}
+                {% if decision.proof %}{{ file_link(card, decision.proof) }}{% endif %}
+            {% elif can_edit %}
+            {% set retry = failed_action == 'decision' and submitted.get('item') == filing.id %}
+            <details {% if retry %}open{% endif %}>
+                <summary>{{ _('Зарегистрировать решение') }}</summary>
+                <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/decision" enctype="multipart/form-data">
+                    {{ hidden(request, card, version) }}
+                    <input type="hidden" name="item" value="{{ filing.id }}">
+                    {% set values = submitted if retry else {} %}
+                    {{ select('Решение', 'result', rmp.DECISIONS.items(), values.get('result')) }}
+                    {{ field('Дата решения', 'date', values.get('date', today), 'date', true, today) }}
+                    {{ field('Реквизиты решения', 'reference', values.get('reference'), required=true) }}
+                    {{ area('Содержание решения', 'note', values.get('note')) }}
+                    {% if can_upload %}{{ field('Документ с решением', 'proof', type='file') }}{% endif %}
+                    {{ button('Сохранить решение') }}
+                </form>
+            </details>
+            {% endif %}
+        </li>
+    {% endfor %}
+    </ul>
+</section>

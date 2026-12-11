@@ -1,115 +1,80 @@
 {% extends "base.html" %}
 {% block title %}{{ _('Partners') }} - {{ _('PV System') }}{% endblock %}
+{% block body_class %}pv-partners-page{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <div>
-        <h1 class="h3 mb-1">{{ _('Partners') }}</h1>
-        <div class="text-secondary small">{{ filtered_count|default(partners|length) }} {{ _('records') }}</div>
+<header class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex flex-wrap align-items-baseline gap-2">
+        <h1 class="h4 mb-0" id="partners-heading">{{ _('Partners') }}</h1>
+        <div class="text-secondary small">{{ filtered_count }} {{ _('records') }}</div>
     </div>
-</div>
+    {% if has_permission('create') or has_permission('manage_reference_data') %}
+    <a class="btn btn-primary btn-sm icon-button" href="/partner-onboarding/new"><i data-lucide="plus" aria-hidden="true"></i><span>{{ _('Add Partner') }}</span></a>
+    {% endif %}
+</header>
 
 {% if message %}
-<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>
+<div class="alert alert-success py-2 mb-0" role="status">{{ _(message) }}</div>
 {% endif %}
 {% if error %}
-<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>
+<div class="alert alert-danger py-2 mb-0" role="alert">{{ _(error) }}</div>
 {% endif %}
 {% if validation %}
-<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>
+<div class="alert alert-warning py-2 mb-0" role="alert">{{ _(validation) }}</div>
 {% endif %}
 
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Search') }}</h2>
+<section class="surface partner-filters" aria-label="{{ _('Filters') }}">
     <form class="row g-2 align-items-end" method="get" action="/partners">
-        <div class="col-lg-4 col-md-6">
-            <label class="form-label">{{ _('Search') }}</label>
-            <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('Partner code') }}, {{ _('Name') }} or {{ _('Email') }}">
+        <div class="col-md-4">
+            <label class="form-label small mb-1" for="partner-filter-search">{{ _('Search') }}</label>
+            <input class="form-control form-control-sm" id="partner-filter-search" name="search" value="{{ filters.search }}" placeholder="{{ _('Partner code') }}, {{ _('Name') }}">
         </div>
-        <div class="col-lg-2 col-md-6">
-            <label class="form-label">{{ _('Status') }}</label>
-            <select class="form-select" name="status_filter">
+        <div class="col-6 col-md-2">
+            <label class="form-label small mb-1" for="partner-filter-status">{{ _('Status') }}</label>
+            <select class="form-select form-select-sm" id="partner-filter-status" name="status_filter">
                 <option value="">{{ _('All') }}</option>
                 {% for status in status_options %}
                 <option value="{{ status }}" {% if filters.status_filter == status %}selected{% endif %}>{{ _(status) }}</option>
                 {% endfor %}
             </select>
         </div>
-        <div class="col-lg-3 col-md-6">
-            <label class="form-label">{{ _('Reconciliation frequency') }}</label>
-            <select class="form-select" name="reconciliation_frequency_filter">
+        <div class="col-6 col-md-3">
+            <label class="form-label small mb-1" for="partner-filter-frequency">{{ _('Reconciliation frequency') }}</label>
+            <select class="form-select form-select-sm" id="partner-filter-frequency" name="reconciliation_frequency_filter">
                 <option value="">{{ _('All') }}</option>
                 {% for frequency in reconciliation_frequency_options %}
                 <option value="{{ frequency }}" {% if filters.reconciliation_frequency_filter == frequency %}selected{% endif %}>{{ _(frequency) }}</option>
                 {% endfor %}
             </select>
         </div>
-        <div class="col-lg-3 col-md-6 d-flex flex-wrap gap-2">
-            <button class="btn btn-primary icon-button" type="submit"><i data-lucide="search"></i><span>{{ _('Search') }}</span></button>
-            <a class="btn btn-outline-secondary icon-button" href="/partners"><i data-lucide="x"></i><span>{{ _('Clear search') }}</span></a>
+        <div class="col-md-3 d-flex gap-2">
+            <button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="search"></i><span>{{ _('Search') }}</span></button>
+            <a class="btn btn-outline-secondary btn-sm icon-only" href="/partners" title="{{ _('Clear search') }}"><i data-lucide="x"></i></a>
         </div>
     </form>
 </section>
 
-{% if has_permission('create') or has_permission('manage_reference_data') %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Add Partner') }}</h2>
-    <form class="row g-3" method="post" action="/partners">
-        <input type="hidden" name="return_to" value="{{ current_url }}">
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Partner code') }}</label>
-            <input class="form-control text-uppercase" name="partner_code" placeholder="ABC" pattern="[A-Z0-9-]+" required>
-            <div class="form-text">Латинские заглавные буквы, цифры и дефис; код не меняется вместе с названием.</div>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Name') }}</label>
-            <input class="form-control" name="partner_name" placeholder="{{ _('Partner name') }}" required>
-            <div class="form-text">{{ _('Enter the name as it appears in contracts and reports.') }}</div>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Status') }}</label>
-            <select class="form-select" name="partner_type">
-                <option value="archive">{{ _('archive') }}</option>
-                <option value="fn" selected>{{ _('fn') }}</option>
-                <option value="registration_in_progress">{{ _('registration_in_progress') }}</option>
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Reconciliation frequency') }}</label>
-            <select class="form-select" name="reconciliation_frequency">
-                <option value="monthly">{{ _('monthly') }}</option>
-                <option value="quarterly">{{ _('quarterly') }}</option>
-                <option value="not_conducted" selected>{{ _('not_conducted') }}</option>
-            </select>
-        </div>
-        <div class="col-md-2 d-flex align-items-end">
-            <button class="btn btn-primary w-100 icon-button" type="submit"><i data-lucide="plus"></i><span>{{ _('Add partner') }}</span></button>
-        </div>
-    </form>
-</section>
-{% endif %}
-
-<section class="surface">
-    <div class="table-responsive">
-        <table class="table table-hover align-middle">
+<section class="surface partner-register">
+    <div class="table-responsive partner-register-scroll" tabindex="0" role="region" aria-labelledby="partners-heading">
+        <table class="table table-sm table-hover align-middle mb-0">
             <thead>
             <tr>
-                <th>{{ _('Partner code') }}</th>
-                <th>{{ _('Name') }}</th>
-                <th>{{ _('Status') }}</th>
-                <th>{{ _('Reconciliation frequency') }}</th>
-                <th>{{ _('Actions') }}</th>
+                <th scope="col">{{ _('Partner code') }}</th>
+                <th scope="col">{{ _('Name') }}</th>
+                <th scope="col">{{ _('Status') }}</th>
+                <th scope="col">{{ _('Reconciliation frequency') }}</th>
+                <th scope="col">{{ _('Actions') }}</th>
             </tr>
             </thead>
             <tbody>
             {% for partner in partners %}
             <tr>
                 <td class="fw-medium">{{ partner.partner_code }}</td>
-                <td><a class="fw-medium" href="/partners/{{ partner.id }}">{{ partner.partner_name }}</a></td>
+                <td class="partner-register-name"><a class="fw-medium" href="/partners/{{ partner.id }}">{{ partner.partner_name }}</a></td>
                 <td><span class="badge text-bg-light">{{ _(partner.partner_type) }}</span></td>
                 <td>{{ _(partner.reconciliation_frequency) }}</td>
                 <td>
-                    <div class="d-flex flex-wrap gap-1">
+                    <div class="d-flex gap-1">
                         <a class="btn btn-outline-secondary btn-sm icon-only" href="/partners/{{ partner.id }}" title="{{ _('View') }}"><i data-lucide="eye"></i></a>
                         {% if has_permission('edit') or has_permission('manage_reference_data') %}
                         <a class="btn btn-outline-primary btn-sm icon-only" href="/partners/{{ partner.id }}?edit=1" title="{{ _('Edit') }}"><i data-lucide="pencil"></i></a>
@@ -130,6 +95,5 @@
             </tbody>
         </table>
     </div>
-    {% include "_pagination.html" %}
 </section>
 {% endblock %}

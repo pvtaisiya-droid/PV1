@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Проверка дублей сообщения — {{ _('PV System') }}{% endblock %}
+{% block content %}
+<section class="surface">
+    <h1 class="h4">Найдены возможные дубли сообщения</h1>
+    <p>Откройте найденные записи и сравните их с сообщением, которое регистрируете.</p>
+    {% include "_message_duplicate_matches.html" %}
+    <form class="mt-3" method="post" action="{{ form_action }}">
+        {% for name, value in fields %}<textarea name="{{ name }}" hidden>{{ '\n' ~ value }}</textarea>{% endfor %}
+        <label class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" name="allow_duplicate_message" value="true" required>
+            <span class="form-check-label">Я проверил(а) совпадения. Это отдельное сообщение.</span>
+        </label>
+        <button class="btn btn-primary" type="submit">Зарегистрировать сообщение</button>
+        <a class="btn btn-outline-secondary" href="{{ back_url }}">Вернуться к регистрации</a>
+    </form>
+</section>
+{% endblock %}

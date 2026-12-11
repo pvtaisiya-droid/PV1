@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "_registration_replacement.html" import replacement_reference with context %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% block title %}{{ _('Registration Certificate Register') }}{% endblock %}
+{% block content %}
+{% set can_upload = has_permission('upload') or has_permission('create') or has_permission('manage_document_versions') %}
+{% set can_edit = has_permission('edit') or has_permission('manage_reference_data') %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">{{ _('Registration Certificate Register') }}</h1>
+    <div class="d-flex flex-wrap gap-2">
+        {% if can_edit %}
+        <a class="btn btn-primary btn-sm icon-button" href="/products/registrations/new{% if filters.product_id %}?product_id={{ filters.product_id|urlencode }}{% endif %}"><i data-lucide="plus"></i><span>{{ _('New Registration Certificate') }}</span></a>
+        {% endif %}
+        <a class="btn btn-outline-secondary btn-sm icon-button" href="/documents"><i data-lucide="arrow-left"></i><span>{{ _('Document Register') }}</span></a>
+    </div>
+</div>
+{% if message %}<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>{% endif %}
+{% if validation %}<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>{% endif %}
+
+<form class="surface row g-2 align-items-end mb-3" method="get" action="/registration-certificates">
+    <div class="col-md-3">
+        <label class="form-label" for="registration-product">Препарат</label>
+        <select id="registration-product" class="form-select" name="product_id">
+            <option value="">Все препараты</option>
+            {% for product in products %}
+            <option value="{{ product.id }}" {% if filters.product_id == product.id %}selected{% endif %}>{{ product.product_name }}{% if product.strength %} · {{ product.strength }}{% endif %}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-md-3">
+        {{ partner_picker(partners, 'registration-partner', 'partner_id', 'Партнёр', 'Все партнёры', filters.partner_id, remember=true) }}
+    </div>
+    <div class="col-md-2">
+        <label class="form-label" for="registration-status">Статус РУ</label>
+        <select id="registration-status" class="form-select" name="status_filter">
+            <option value="">Все статусы</option>
+            {% for status in statuses %}<option value="{{ status }}" {% if filters.status_filter == status %}selected{% endif %}>{{ _(status) }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="col-md-3">
+        <label class="form-label" for="registration-search">Поиск</label>
+        <input id="registration-search" class="form-control" name="search" value="{{ filters.search }}" placeholder="Номер РУ, препарат, держатель, страна">
+    </div>
+    <div class="col-md-1"><button class="btn btn-outline-primary" type="submit">Найти</button></div>
+</form>
+
+{% if rows %}
+<section class="surface" aria-label="Регистрационные удостоверения">
+    {% for product, certificate, status in rows %}
+    <details class="border-bottom py-1" id="registration-{{ certificate.id }}" {% if open_certificate == certificate.id %}open{% endif %}>
+        <summary class="py-2 fw-semibold">
+            <span class="link-primary text-decoration-underline">{{ certificate.registration_number }} · {{ product.product_name }}{% if product.strength %} · {{ product.strength }}{% endif %}</span>
+            <span class="d-block small fw-normal text-secondary">{% if certificate.country_code %}{{ certificate.country_code }} · {% endif %}{{ _(status) if status else '—' }}</span>
+        </summary>
+        <div class="pb-3">
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-2">
+                    <thead><tr><th scope="col">Дата регистрации</th><th scope="col">Действует до</th><th scope="col">Держатель РУ</th><th scope="col">Форма и дозировка по РУ</th><th scope="col">Файлы</th></tr></thead>
+                    <tbody><tr>
+                        <td>{{ certificate.registration_date.strftime('%d.%m.%Y') if certificate.registration_date else '—' }}</td>
+                        <td>{{ certificate.valid_until.strftime('%d.%m.%Y') if certificate.valid_until else '—' }}</td>
+                        <td>{{ certificate.holder or '—' }}</td>
+                        <td>{{ [certificate.dosage_form, certificate.strength]|select|join(' · ') or '—' }}</td>
+                        <td>
+                            {% for document in documents.get(certificate.id, []) %}
+                            <div>
+                                <a href="/documents/{{ document.id }}/{{ 'download' if document.storage_path else 'view' }}">{{ document.file_name }}</a>
+                                {% if document.document_version %}<span class="text-secondary small">· в. {{ document.document_version }}</span>{% endif %}
+                            </div>
+                            {% else %}<span class="text-secondary">Файлы не загружены</span>{% endfor %}
+                        </td>
+                    </tr></tbody>
+                </table>
+            </div>
+            {% if certificate.comment %}<p class="small mb-2">{{ certificate.comment }}</p>{% endif %}
+            {{ replacement_reference(certificate) }}
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-outline-secondary btn-sm" href="/products/{{ product.id }}#registration-{{ certificate.id }}">Карточка препарата</a>
+                {% if can_edit %}<a class="btn btn-outline-secondary btn-sm" href="/products/{{ product.id }}?edit=1&amp;edit_registration={{ certificate.id }}#registration-{{ certificate.id }}">Редактировать РУ</a>{% endif %}
+                {% if documents.get(certificate.id) %}<a class="btn btn-outline-secondary btn-sm" href="/documents?registration_id={{ certificate.id }}">Управление файлами</a>{% endif %}
+            </div>
+            {% if can_upload %}
+            <details class="mt-2">
+                <summary class="link-primary">Загрузить файл РУ</summary>
+                <form class="row g-2 align-items-end pt-2" method="post" action="/documents" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                    <input type="hidden" name="related_object_type" value="ProductRegistrationCertificate">
+                    <input type="hidden" name="related_object_id" value="{{ certificate.id }}">
+                    <input type="hidden" name="expected_related_version" value="{{ certificate.version }}">
+                    <input type="hidden" name="document_status" value="active">
+                    <input type="hidden" name="return_to" value="/registration-certificates?{{ register_query }}&amp;open_certificate={{ certificate.id }}#registration-{{ certificate.id }}">
+                    <div class="col-sm-5">
+                        <label class="form-label" for="registration-file-{{ certificate.id }}">Файл</label>
+                        <input class="form-control form-control-sm" type="file" name="document_file" id="registration-file-{{ certificate.id }}" required>
+                    </div>
+                    <div class="col-auto"><button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="upload"></i><span>Загрузить</span></button></div>
+                </form>
+            </details>
+            {% endif %}
+        </div>
+    </details>
+    {% endfor %}
+    {% include "_pagination.html" %}
+</section>
+{% else %}
+<p class="surface text-secondary">Регистрационные удостоверения не найдены.</p>
+{% include "_pagination.html" %}
+{% endif %}
+{% endblock %}

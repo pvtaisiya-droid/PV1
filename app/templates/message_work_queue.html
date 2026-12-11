@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% block title %}{{ _(page_title) }} - {{ _('PV System') }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <div>
+        <h1 class="h3 mb-1">{{ _(page_title) }}</h1>
+        <div class="text-secondary small">{{ pagination.total }} {{ _('records') }}</div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        {% if section and has_permission('create') %}<a class="btn btn-primary btn-sm icon-button" href="{{ new_message_url }}"><i data-lucide="plus"></i><span>{{ _('Register message') }}</span></a>{% endif %}
+        {% include "_message_journal_export.html" %}
+    </div>
+</div>
+{% if not section %}
+<section class="surface mb-3">
+    <h2 class="h6">{{ _('All message journal') }}</h2>
+    <p class="small text-secondary">{{ _('One journal for all messages. Choose a quick scenario or set filters below.') }}</p>
+    <div class="d-flex flex-wrap gap-2" aria-label="{{ _('Quick export scenarios') }}">
+        {% for kind, label, href in scenarios %}
+        <a class="btn btn-sm {{ 'btn-primary' if filters.route_kind == kind else 'btn-outline-secondary' }}" href="{{ href }}" {% if filters.route_kind == kind %}aria-current="page"{% endif %}>{{ _(label) }}</a>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+<section class="surface mb-4">
+    <h2 class="h6 section-title">{{ _('Filters') }}</h2>
+    <form class="row g-3 align-items-end" id="journal-filters" method="get" action="{{ request.url.path }}">
+        {% if section %}<input type="hidden" name="route_kind" value="{{ filters.route_kind }}">{% else %}
+        <div class="col-md-4">
+            <label class="form-label" for="journal-route">{{ _('Processing route') }}</label>
+            <select class="form-select" name="route_kind" id="journal-route">
+                <option value="">{{ _('All messages') }}</option>
+                {% for kind, label in route_labels.items() %}<option value="{{ kind }}" {% if filters.route_kind == kind %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        <div class="col-md-4">
+            <label class="form-label" for="journal-search">{{ _('Search') }}</label>
+            <input class="form-control" id="journal-search" name="search" value="{{ filters.search }}" placeholder="{{ _('Message number, content or reporter') }}">
+        </div>
+        <div class="col-md-4">
+            {{ partner_picker(partners, 'journal-partner', 'partner_id', _('Partner'), _('All'), filters.partner_id, remember=true) }}
+        </div>
+        <div class="col-md-4">
+            <label class="form-label" for="journal-product">{{ _('Product') }}</label>
+            <select class="form-select" id="journal-product" name="product_id">
+                <option value="">{{ _('All') }}</option>
+                {% for product in products %}<option value="{{ product.id }}" {% if filters.product_id == product.id %}selected{% endif %}>{{ product.product_name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label" for="journal-date-from">{{ _('Date from') }}</label>
+            <input class="form-control" id="journal-date-from" name="date_from" type="date" value="{{ filters.date_from or '' }}">
+        </div>
+        <div class="col-md-2">
+            <label class="form-label" for="journal-date-to">{{ _('Date to') }}</label>
+            <input class="form-control" id="journal-date-to" name="date_to" type="date" value="{{ filters.date_to or '' }}">
+        </div>
+        {% if filters.status_filter %}<input type="hidden" name="status_filter" value="{{ filters.status_filter }}">{% endif %}
+        <div class="col-md-4 d-flex flex-wrap gap-2">
+            <button class="btn btn-primary icon-button" type="submit"><i data-lucide="filter"></i><span>{{ _('Apply filters') }}</span></button>
+            <a class="btn btn-outline-secondary" href="{{ request.url.path }}">{{ _('Reset filters') }}</a>
+        </div>
+    </form>
+    <div class="form-text mt-3" data-help-hint>{{ _('The download includes all matching records across all pages.') }}</div>
+</section>
+<section class="surface">
+    {% if section and section[0] in ['medical','quality'] %}
+    <span data-medical-list-sync hidden></span>
+    <span data-quality-list-sync hidden></span>
+    <div class="table-responsive"><table class="table table-hover align-middle"><thead><tr>
+        <th>{{ _('Medical request') if section[0] == 'medical' else _('Обращение по качеству') }}</th><th>{{ _('Source incoming message') }}</th><th>{{ _('Received') }}</th><th>{{ _('Summary') }}</th><th>{{ _('Responsible person') }}</th><th>{{ _('Status') }}</th><th>{{ _('Response deadline') if section[0] == 'medical' else _('Срок по карточке') }}</th><th></th>
+    </tr></thead><tbody>{% for entry,card in display_rows %}<tr>
+        <td>{% if card %}<a href="{{ card.href }}" {% if section[0] == 'quality' %}class="quality-card-number"{% endif %}>{{ card.number }}</a>{% else %}—{% endif %}</td><td><a href="{{ entry.href }}">{{ entry.number }}</a></td><td>{{ entry.received_date or '' }}</td>
+        <td>{{ (card.summary if card else entry.summary)|truncate(160) }}</td><td>{{ card.responsible if card else '' }}</td><td><span {% if section[0] == 'quality' %}class="quality-status"{% endif %}>{{ _(card.status if card else entry.status) }}</span>{% if card and card.result %}<small class="d-block">{{ card.result }}</small>{% endif %}</td><td>{{ card.due_date if card and card.due_date else _('Not set') }}</td>
+        <td><a class="btn btn-outline-primary btn-sm" href="{{ card.href if card else entry.href }}">{{ _('View') }}</a></td>
+    </tr>{% else %}<tr><td colspan="8" class="text-secondary">{{ _('No records match the filters.') }}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead><tr>
+                <th>{{ _('Message number') }}</th><th>{{ _('Received') }}</th><th>{{ _('Partner') }}</th>
+                <th>{{ _('Products') }}</th><th>{{ _('Processing route') }}</th><th>{{ _('Summary') }}</th><th></th>
+            </tr></thead>
+            <tbody>{% for entry in entries %}<tr>
+                <td class="fw-medium">{{ entry.number }}</td><td>{{ entry.received_date or '' }}</td><td>{{ entry.partner_name }}</td>
+                <td>{{ entry.product_names|join(', ') }}</td>
+                <td>{% for kind in entry.route_kinds %}<span class="status-pill">{{ _(route_labels[kind]) }}</span>{% endfor %}</td>
+                <td>{{ entry.summary|truncate(180) }}</td>
+                <td class="text-end"><a class="btn btn-outline-primary btn-sm icon-button" href="{{ entry.href }}"><i data-lucide="eye"></i><span>{{ _('View') }}</span></a></td>
+            </tr>{% else %}<tr><td colspan="7" class="text-secondary">{{ _('No records match the filters.') }}</td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    {% endif %}
+    {% include "_pagination.html" %}
+</section>
+<script src="{{ url_for('static', path='medical_requests.js') }}?v=20261120-1"></script>
+<script src="{{ url_for('static', path='quality_complaints.js') }}?v=20261120-1"></script>
+{% endblock %}

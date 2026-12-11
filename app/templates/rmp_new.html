@@ -1,0 +1,29 @@
+{% extends "rmp_base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% from "_rmp_fields.html" import field, version_fields, button with context %}
+{% block rmp_heading %}
+<a href="/rmp" class="rmp-back">← {{ _('Реестр ПУР') }}</a>
+<h1>{{ _('Новый ПУР') }}</h1>
+{% endblock %}
+{% block rmp_body %}
+<section class="rmp-panel">
+    <h2>{{ _('Держатель РУ') }}</h2>
+    <form method="get" action="/rmp/new" class="rmp-inline">
+        {{ partner_picker(holders, 'rmp-new-holder', 'holder', _('Держатель РУ'), _('Выберите держателя РУ'), holder, compact=true, remember=true) }}
+        <button class="btn btn-outline-primary btn-sm" type="submit">{{ _('Выбрать') }}</button>
+    </form>
+</section>
+{% if holder %}
+<section class="rmp-panel">
+    <h2>{{ _('Первая версия') }}</h2>
+    <form method="post" action="/rmp/new" class="rmp-form">
+        <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+        <input type="hidden" name="holder" value="{{ holder }}">
+        {{ field('МНН', 'inn', form.get('inn') if form else '', required=true) }}
+        {{ field('Номер версии по документу', 'number', form.get('number') if form else '', required=true) }}
+        {{ version_fields(initial, rmp.COUNTRIES, catalog, selected, people, today) }}
+        {% if catalog %}{{ button('Создать ПУР') }}{% endif %}
+    </form>
+</section>
+{% endif %}
+{% endblock %}

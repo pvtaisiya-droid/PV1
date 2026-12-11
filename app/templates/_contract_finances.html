@@ -1,0 +1,60 @@
+{% macro tariff_row(service_id, unit, price) %}
+<div class="row g-2 align-items-end mb-2" data-tariff-row>
+    <label class="col-md-5">
+        <span class="form-label">{{ 'Услуга' if ru else 'Service' }}</span>
+        <select class="form-select form-select-sm" name="tariff_service_id">
+            <option value="">{{ 'Выберите услугу' if ru else 'Select a service' }}</option>
+            {% for service in accounting_services if service.is_active or service_id == service.id %}
+            <option value="{{ service.id }}"{% if service_id == service.id %} selected{% endif %}>{{ service.name }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label class="col-6 col-md-2">
+        <span class="form-label">{{ 'Единица' if ru else 'Unit' }}</span>
+        <input class="form-control form-control-sm" name="tariff_unit" maxlength="100" value="{{ unit }}"
+               placeholder="{{ 'Из справочника' if ru else 'Catalogue default' }}">
+    </label>
+    <label class="col-6 col-md-3">
+        <span class="form-label">{{ 'Цена за единицу' if ru else 'Unit price' }}</span>
+        <input class="form-control form-control-sm" name="tariff_price" inputmode="decimal" value="{{ price }}">
+    </label>
+    <div class="col-md-2">
+        <button class="btn btn-outline-secondary btn-sm" type="button" data-remove-tariff
+                aria-label="{{ 'Убрать тариф' if ru else 'Remove tariff' }}">{{ _('Remove') }}</button>
+    </div>
+</div>
+{% endmacro %}
+
+{% set has_services = accounting_services|selectattr('is_active')|list %}
+<section data-wizard-panel="financial" hidden>
+    <h3 class="h6" tabindex="-1">{{ _('Financial terms') }}</h3>
+    <fieldset data-branch-fields disabled>
+        <input type="hidden" name="financial_revision_token" value="{{ draft.financial_revision_token }}">
+        <p class="form-text mb-2" data-financial-status role="status" hidden
+           data-loading="{{ 'Загружаем действующие условия…' if ru else 'Loading current terms…' }}"
+           data-load-error="{{ 'Не удалось загрузить действующие условия.' if ru else 'Could not load current terms.' }}"></p>
+        <button type="button" class="btn btn-outline-primary btn-sm mb-2" data-retry-financial-revision hidden>
+            {{ 'Повторить загрузку' if ru else 'Retry loading' }}
+        </button>
+        <fieldset data-financial-editor>
+            <label class="form-label" for="contract-financial-terms">{{ 'Условия оплаты в новой редакции' if ru else 'Payment terms in the new revision' }}</label>
+            <textarea class="form-control" id="contract-financial-terms" name="financial_terms" rows="3"
+                      placeholder="{{ 'Например, новый срок оплаты или платёжные реквизиты' if ru else 'For example, new payment terms or billing details' }}">{{ draft.financial_terms }}</textarea>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 mb-2">
+                <h4 class="h6 mb-0">{{ 'Тарифы в новой редакции' if ru else 'Tariffs in the new revision' }}</h4>
+                {% if has_services %}
+                <button type="button" class="btn btn-outline-primary btn-sm icon-button" data-add-tariff>
+                    <i data-lucide="plus" aria-hidden="true"></i><span>{{ 'Добавить тариф' if ru else 'Add tariff' }}</span>
+                </button>
+                {% endif %}
+            </div>
+            {% if not has_services %}
+            <p class="form-text mb-0">{{ 'В справочнике пока нет услуг для выбора.' if ru else 'There are no services in the catalogue yet.' }}</p>
+            {% endif %}
+            <div data-tariff-rows>
+                {% for service_id, unit, price in draft.tariff_rows() %}{{ tariff_row(service_id, unit, price) }}{% endfor %}
+            </div>
+            <template data-tariff-template>{{ tariff_row('', '', '') }}</template>
+        </fieldset>
+    </fieldset>
+</section>

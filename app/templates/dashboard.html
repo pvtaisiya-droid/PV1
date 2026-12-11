@@ -1,132 +1,109 @@
 {% extends "base.html" %}
 {% block title %}Главная страница - {{ _('PV System') }}{% endblock %}
+{% block body_class %}pv-dashboard-page{% endblock %}
+{% block page_guide_button %}{% endblock %}
 
 {% block content %}
+{% set can_create_task = has_permission('create') or has_permission('create_related_requests') or has_permission('comment') %}
+{% set can_edit_task = has_permission('edit') %}
+{% set can_create_reference = has_permission('create') or has_permission('manage_reference_data') %}
+{% set can_add_registration = can_edit_task or has_permission('manage_reference_data') %}
 <div class="pv-home">
-    <header class="pv-home-header surface">
-        <div>
-            <h1 class="h3 mb-1">Главная страница</h1>
-            <div class="text-secondary small">Сначала — задачи и сообщения, с которыми нужно работать сейчас.</div>
-        </div>
-        <div class="pv-home-date">Сегодня: {{ today_display }}</div>
-    </header>
-
-    <section class="surface pv-message-panel" aria-labelledby="attention-title">
-        <div class="pv-panel-heading">
-            <div>
-                <h2 class="h5 mb-1" id="attention-title">Требует внимания</h2>
-                <div class="text-secondary small">Просроченные и сегодняшние задачи, а также новые сообщения.</div>
-            </div>
-        </div>
-        <div class="pv-message-list">
-            {% for task in plan_tasks if task.is_overdue or task.is_today %}
-            <div class="pv-message-row">
-                <div class="pv-message-main"><span class="fw-semibold">{{ task.title }}</span><span>{{ task.object }}</span></div>
-                <div class="pv-message-action"><span class="status-pill {% if task.is_overdue %}pv-pill-danger{% else %}pv-pill-warning{% endif %}">{% if task.is_overdue %}Просрочено{% else %}Сегодня{% endif %}</span><a class="btn btn-primary btn-sm" href="{{ task.url }}">Открыть задачу</a></div>
-            </div>
-            {% endfor %}
-            {% for message in new_messages[:3] %}
-            <div class="pv-message-row">
-                <div class="pv-message-main"><span class="fw-semibold">Новое сообщение</span><span>{{ message.subject }}</span></div>
-                <div class="pv-message-action"><span class="status-pill pv-pill-warning">Триаж</span><a class="btn btn-primary btn-sm" href="{{ message.url }}">Начать триаж</a></div>
-            </div>
-            {% endfor %}
-            {% if not new_messages and not (plan_tasks|selectattr('is_overdue')|list) and not (plan_tasks|selectattr('is_today')|list) %}
-            <div class="empty-state text-secondary">Срочных действий нет.</div>
+    <div class="surface">
+        <header class="pv-panel-heading">
+            <h1 class="h4 mb-0">Главная страница</h1>
+            <time class="pv-home-date" datetime="{{ today.isoformat() }}">{{ today_display }}</time>
+        </header>
+        <div class="pv-scenario-actions" role="group" aria-label="Быстрые действия">
+            {% if can_create_reference %}
+            <a class="btn btn-outline-primary btn-sm" href="/partner-onboarding/new">Новый партнёр</a>
+            <a class="btn btn-outline-primary btn-sm" href="/products/new">Новый ЛП</a>
+            <a class="btn btn-outline-primary btn-sm" href="/contracts/new" target="_blank" rel="noopener">Новый договор или ДС</a>
+            {% endif %}
+            {% if can_add_registration %}
+            <a class="btn btn-outline-primary btn-sm" href="/products/registrations/new">{{ _('New Registration Certificate') }}</a>
+            {% endif %}
+            {% if has_permission('create') %}
+            <a class="btn btn-outline-primary btn-sm" href="/safety-reports/new">Новое сообщение</a>
+            {% endif %}
+            {% if can_create_task %}
+            <a class="btn btn-outline-primary btn-sm" href="/tasks/audit-inspection/new?plan_filter={{ selected_filter }}">Новый аудит или инспекция</a>
             {% endif %}
         </div>
-    </section>
+    </div>
 
-    <section class="surface pv-plan-panel">
+    <section class="surface pv-plan-panel" aria-labelledby="pv-plan-title">
         <div class="pv-panel-heading">
-            <div>
-                <h2 class="h5 mb-1">План ФН</h2>
-                <div class="text-secondary small">Задачи и контрольные сроки</div>
-            </div>
-            <div class="pv-period-tabs" role="list" aria-label="Период плана ФН">
-                {% for key, label in plan_filters.items() %}
-                <a class="btn btn-sm {% if selected_filter == key %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/?plan_filter={{ key }}">{{ label }}</a>
-                {% endfor %}
+            <h2 class="h5 mb-0" id="pv-plan-title">План ФН</h2>
+            <div class="pv-plan-actions">
+                <a class="btn btn-outline-secondary btn-sm" href="/tasks">Все задачи</a>
+                {% if can_create_task %}
+                <a class="btn btn-primary btn-sm" href="/tasks/new?plan_filter={{ selected_filter }}">Поставить задачу</a>
+                {% endif %}
             </div>
         </div>
-
-        <div class="pv-table-scroll">
-            <table class="table table-sm align-middle pv-plan-table">
+        <nav class="pv-period-tabs" aria-label="Период плана ФН">
+            {% for key, label in plan_filters.items() %}
+            <a class="btn btn-sm {% if selected_filter == key %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/?plan_filter={{ key }}"{% if selected_filter == key %} aria-current="true"{% endif %}>{{ label }}</a>
+            {% endfor %}
+        </nav>
+        {% if message == 'Task saved.' %}
+        <div class="pv-plan-feedback small" role="status">{{ _(message) }}</div>
+        {% elif event_saved %}
+        <div class="pv-plan-feedback small" role="status">Событие сохранено в Плане ФН.</div>
+        {% endif %}
+        <div class="pv-table-scroll" tabindex="0" role="region" aria-labelledby="pv-plan-title">
+            <table class="table table-sm align-middle pv-plan-table mb-0">
                 <thead>
                     <tr>
-                        <th>Срок</th>
-                        <th>Задача</th>
-                        <th>План</th>
-                        <th>Модуль</th>
-                        <th>Объект</th>
-                        <th>Статус</th>
-                        <th>Действие</th>
+                        <th scope="col">Срок</th>
+                        <th scope="col">Задача</th>
+                        <th scope="col">Ответственный</th>
+                        <th scope="col">Модуль</th>
+                        <th scope="col">Статус</th>
+                        {% if can_edit_task %}<th scope="col"><span class="visually-hidden">Действие</span></th>{% endif %}
                     </tr>
                 </thead>
                 <tbody>
                 {% for task in plan_tasks %}
                     <tr class="{% if task.is_done %}pv-muted-row{% elif task.is_overdue %}pv-overdue-row{% elif task.is_today %}pv-today-row{% endif %}">
                         <td>
-                            <div class="fw-semibold">{{ task.due_display }}</div>
+                            {% if task.due_approximate %}
+                            <span class="fw-semibold">{{ task.due_display }}</span>
+                            <div class="text-secondary small">Ориентировочно</div>
+                            {% else %}
+                            <time class="fw-semibold" datetime="{{ task.due_date.isoformat() }}">{{ task.due_display }}</time>
+                            {% endif %}
+                            {% if task.is_overdue or task.is_today or task.is_weekend %}
                             <div class="pv-row-tags">
                                 {% if task.is_overdue %}<span class="status-pill pv-pill-danger">Просрочено</span>{% endif %}
                                 {% if task.is_today %}<span class="status-pill pv-pill-warning">Сегодня</span>{% endif %}
                                 {% if task.is_weekend %}<span class="status-pill pv-pill-neutral">Выходной день</span>{% endif %}
                             </div>
+                            {% endif %}
                         </td>
-                        <td>{{ task.title }}</td>
-                        <td>{{ task.plan }}</td>
-                        <td>{{ task.module }}</td>
-                        <td>{{ task.object }}</td>
-                        <td><span class="status-pill {% if task.is_done %}pv-pill-neutral{% endif %}">{{ task.status }}</span></td>
-                        <td><a class="btn btn-outline-primary btn-sm" href="{{ task.url }}">Открыть</a></td>
+                        <td class="fw-medium">{{ task.title }}
+                            {% if task.outside_filter %}<div class="text-secondary small">Вне выбранного периода</div>{% endif %}
+                        </td>
+                        <td>{{ task.responsible or '—' }}</td>
+                        <td>{{ task.module or '—' }}</td>
+                        <td><span class="status-pill {% if task.is_done %}pv-pill-neutral{% endif %}">{{ _(task.status) }}</span></td>
+                        {% if can_edit_task %}
+                        <td class="text-end">
+                            <a class="btn btn-outline-primary btn-sm" href="/tasks/{{ task.id }}/edit?plan_filter={{ selected_filter }}" aria-label="Редактировать задачу «{{ task.title }}»">Редактировать</a>
+                        </td>
+                        {% endif %}
                     </tr>
                 {% else %}
-                    <tr><td colspan="7" class="text-secondary">Нет задач для выбранного периода</td></tr>
+                    <tr><td colspan="{{ 6 if can_edit_task else 5 }}" class="pv-dashboard-empty text-secondary">Нет задач для выбранного периода</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
     </section>
 
-    <section class="pv-bottom-grid">
-        <div class="surface pv-message-panel" id="new-safety-messages">
-            <h2 class="h6 section-title">Новые сообщения по безопасности</h2>
-            <div class="pv-message-list">
-                {% for message in new_messages %}
-                <div class="pv-message-row">
-                    <div class="pv-message-main">
-                        <span class="fw-semibold">{{ message.date }}</span>
-                        <span>{{ message.source }}</span>
-                        <span>{{ message.subject }}</span>
-                    </div>
-                    <div class="pv-message-action">
-                        <span class="status-pill pv-pill-warning">{{ message.status }}</span>
-                        <a class="btn btn-outline-primary btn-sm" href="{{ message.url }}">Открыть</a>
-                    </div>
-                </div>
-                {% else %}
-                <div class="empty-state text-secondary">Нет новых сообщений, ожидающих триажа</div>
-                {% endfor %}
-            </div>
-        </div>
-
-        <div class="surface pv-scenarios-panel">
-            <h2 class="h6 section-title">Быстрые действия</h2>
-            <div class="pv-scenario-group">
-                <div class="pv-scenario-actions">
-                    {% if has_permission('create') or has_permission('manage_reference_data') %}
-                    <form method="post" action="/partner-onboarding/new">
-                        <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
-                        <button class="btn btn-outline-primary btn-sm" type="submit">Новый партнёр</button>
-                    </form>
-                    {% endif %}
-                    <a class="btn btn-outline-primary btn-sm" href="/incoming-requests">Новое сообщение</a>
-                    <a class="btn btn-outline-primary btn-sm" href="/contract-imports">Загрузить документ</a>
-                    <a class="btn btn-outline-primary btn-sm" href="/partner-reconciliation">Начать сверку</a>
-                </div>
-            </div>
-        </div>
-    </section>
+    <div class="pv-home-footer">
+        <button class="btn btn-outline-primary btn-sm" type="button" disabled>Пропуски и ошибки в базе данных</button>
+    </div>
 </div>
 {% endblock %}

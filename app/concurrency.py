@@ -63,7 +63,8 @@ IMPORT_INPUTS = ONBOARDING_INPUTS + ('PartnerAccountingInfo',)
 PSMF_INPUTS = ONBOARDING_INPUTS + ('PSMFComponent', 'PSMFComponentVersion', 'PSMFBlock',
     'PSMFBlockVersion', 'PSMFSettings', 'PSMFComment', 'DocumentVersion', 'PSMFDocumentLink',
     'PSMFPartnerBuild', 'PSMFPartnerBuildItem', 'PSMFBuildDocument',
-    'User', 'UserRole', 'Role', 'SOP', 'PSURPlan', 'AuditTrail')
+    'User', 'UserRole', 'Role', 'SOP', 'PSURPlan', 'PSURProduct', 'PSURReport',
+    'PSURReportVersion', 'PSURFiling', 'Submission', 'AuditTrail')
 CASE_INPUTS = ONBOARDING_INPUTS + ('Case', 'CaseProduct', 'Reaction', 'Patient',
     'CasePartnerLink', 'CaseIdentifier', 'CaseDrugSubstance', 'CaseNarrative',
     'CaseLiteratureReference', 'CaseProductReactionAssessment', 'CaseDrugDosage', 'CaseDrugIndication', 'CaseDrugRechallenge', 'CaseClinicalRecord', 'FollowUp',

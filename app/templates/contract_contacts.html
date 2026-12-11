@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% from "_contract_contact_fields.html" import full_name, phone_summary, contact_form_fields with context %}
 {% block title %}{{ _('Contract contacts') }} - {{ _('PV System') }}{% endblock %}
 
@@ -28,13 +29,7 @@
             <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('Last name') }}, {{ _('Email') }} or {{ _('Position') }}">
         </div>
         <div class="col-md-3">
-            <label class="form-label">{{ _('Partner') }}</label>
-            <select class="form-select" name="partner_id" data-search-partner-select data-version-field="expected_partner_version">
-                <option value="">{{ _('All') }}</option>
-                {% for partner in partners %}
-                <option data-version="{{ partner.version }}" value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+            {{ partner_picker(partners, 'contacts-filter-partner', 'partner_id', _('Partner'), _('All'), filters.partner_id, remember=true, attrs={'data-search-partner-select': '', 'data-version-field': 'expected_partner_version'}) }}
         </div>
         <div class="col-md-2">
             <label class="form-label">{{ _('Contact status') }}</label>

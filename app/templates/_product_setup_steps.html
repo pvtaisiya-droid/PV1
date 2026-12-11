@@ -1,0 +1,313 @@
+{% from "_dra_select.html" import partner_picker with context %}
+{% from "_product_trade_names.html" import foreign_names with context %}
+{% from "_international_registration_date.html" import date_inputs, date_select with context %}
+{% set step = setup_step %}
+{% set can_add_document = has_permission('upload') or has_permission('create') or has_permission('manage_document_versions') %}
+<form id="product-inn-create-form" method="post" action="/substances" data-inn-create-form hidden
+      data-error="{{ _('Substance could not be saved.') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+    <input type="hidden" name="product_setup" value="true">
+    <input type="hidden" name="partner_id" value="{{ values.get('mah_partner_id', '') }}">
+</form>
+<form class="product-setup-wizard{% if onboarding %} pv-onboarding-product-form{% endif %}" action="/products/new" method="post" enctype="multipart/form-data" data-product-wizard>
+    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+    <input type="hidden" name="setup_step" value="{{ step }}">
+    {% if onboarding %}
+    <input type="hidden" name="onboarding_id" value="{{ onboarding.id }}">
+    <input type="hidden" name="mah_partner_id" value="{{ onboarding.partner_id }}">
+    <input type="hidden" name="expected_onboarding_version" value="{{ onboarding.version }}">
+    {% endif %}
+    <div class="nav product-setup-tabs" role="tablist" aria-label="{{ _('Product setup steps') }}">
+        {% for key, label in [('agreements', 'DRA and agreements'), ('status', 'Status'), ('inn', 'INN'), ('details', 'Product information'), ('ru', 'Registration certificate short'), ('documents', 'Documents')] %}
+        {% if key in setup_steps %}
+        <button class="nav-link{{ ' active' if key == step else '' }}" id="product-step-{{ key }}-tab" type="button" role="tab"
+                data-bs-toggle="tab" data-bs-target="#product-step-{{ key }}" aria-controls="product-step-{{ key }}"
+                aria-selected="{{ 'true' if key == step else 'false' }}"{% if key != step %} tabindex="-1"{% endif %}
+                {% if key == 'ru' %}data-registered-only{% if registered == 'no' %} hidden disabled{% endif %}{% endif %}>
+            <span class="product-setup-tab-number" aria-hidden="true">{{ setup_steps.index(key) + 1 }}</span>{{ _(label) }}
+        </button>
+        {% endif %}
+        {% endfor %}
+    </div>
+    {% if onboarding %}
+    <div class="pv-onboarding-content" tabindex="0" role="region" aria-labelledby="onboarding-products-title">
+        {{ onboarding_feedback }}
+    {% endif %}
+    <div class="tab-content">
+        {% if 'agreements' in setup_steps %}
+        <div class="tab-pane{{ ' active show' if step == 'agreements' else '' }}" id="product-step-agreements" role="tabpanel" aria-labelledby="product-step-agreements-tab">
+            {% include "_product_setup_agreements.html" %}
+        </div>
+        {% endif %}
+        <div class="tab-pane{{ ' active show' if step == 'status' else '' }}" id="product-step-status" role="tabpanel" aria-labelledby="product-step-status-tab">
+            <section class="surface product-setup-panel" aria-labelledby="registration-title">
+                <h2 id="registration-title">{{ _('Registration status') }}</h2>
+                <fieldset class="product-setup-group">
+                    <legend>{{ _('Is the product registered?') }}</legend>
+                    {% for code, label in [('yes', 'Yes, registered'), ('no', 'No, registration in progress')] %}
+                    <label class="form-check product-setup-choice">
+                        <input class="form-check-input" type="radio" name="registered" value="{{ code }}"{% if registered == code %} checked{% endif %} required>
+                        <span class="form-check-label">{{ _(label) }}</span>
+                    </label>
+                    {% endfor %}
+                </fieldset>
+            </section>
+        </div>
+        <div class="tab-pane{{ ' active show' if step == 'inn' else '' }}" id="product-step-inn" role="tabpanel" aria-labelledby="product-step-inn-tab">
+            <section class="surface product-setup-panel">
+                <h2>{{ _('Active substance') }}</h2>
+                <div class="product-setup-fields">
+                    <div class="product-setup-wide">
+                        <label class="form-label" for="product-inn-search">{{ _('Search INN by name') }}</label>
+                        <input class="form-control" id="product-inn-search" type="search" value="{{ search }}" maxlength="255" data-inn-search
+                               placeholder="{{ _('Enter part of the name in Russian or English') }}" autocomplete="off"
+                               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="product-inn-suggestions">
+                        <ul id="product-inn-suggestions" class="product-setup-inn-suggestions" role="listbox"
+                            aria-label="{{ _('Matching INNs') }}" hidden></ul>
+                        <p class="product-setup-help" data-inn-no-matches role="status" hidden>{{ _('No substances match the search.') }}</p>
+                    </div>
+                    <div class="product-setup-wide">
+                        <label class="form-label" for="new-product-inn">{{ _('INN') }}</label>
+                        <select class="form-select" id="new-product-inn" name="active_substance_id" required>
+                            <option value="">{{ _('Select from the catalogue') }}</option>
+                            {% for row in wizard_substances %}
+                            <option value="{{ row.id }}"{% if substance and row.id == substance.id %} selected{% endif %}>{{ row.substance_name }}{% if row.inn_name %} · {{ row.inn_name }}{% endif %}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <p class="small text-success mt-2 mb-0" data-inn-feedback role="status" hidden></p>
+                <details class="mt-3" data-inn-editor{% if register_inn %} open{% endif %}>
+                    <summary class="product-setup-summary">{{ _('Add an INN to the catalogue') }}</summary>
+                    <div class="row g-3 mt-1">
+                        <div class="col-md-4">
+                            <label class="form-label" for="new-inn-ru">{{ _('Name RU') }}</label>
+                            <input class="form-control" id="new-inn-ru" name="substance_name" form="product-inn-create-form" value="{{ search if register_inn else '' }}" maxlength="255" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="new-inn-en">{{ _('Name EN') }}</label>
+                            <input class="form-control" id="new-inn-en" name="inn_name" form="product-inn-create-form" maxlength="255">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="new-inn-atc">{{ _('ATC / ATC code') }}</label>
+                            <input class="form-control" id="new-inn-atc" name="atc_code" form="product-inn-create-form" maxlength="50">
+                        </div>
+                        <div class="col-md-6">{{ date_inputs(form_id='product-inn-create-form') }}</div>
+                        <div class="col-12">
+                            <button class="btn btn-outline-primary" type="submit" form="product-inn-create-form" data-register-inn>{{ _('Register INN and continue') }}</button>
+                            <p class="small text-danger mt-2 mb-0" data-inn-create-error role="alert" hidden></p>
+                        </div>
+                    </div>
+                </details>
+            </section>
+        </div>
+        <div class="tab-pane{{ ' active show' if step == 'details' else '' }}" id="product-step-details" role="tabpanel" aria-labelledby="product-step-details-tab">
+        <section class="surface product-setup-panel{% if onboarding %} product-setup-compact-details{% endif %}" aria-labelledby="product-details-title"{% if onboarding %} data-compact-product-sections{% endif %}>
+            <h2 id="product-details-title"{% if onboarding %} class="visually-hidden"{% endif %}>{{ _('Product details') }}</h2>
+            {% if onboarding %}
+            <div class="product-setup-section-picker">
+                <label class="visually-hidden" for="onboarding-product-details-section">Раздел сведений о препарате</label>
+                <select class="form-select form-select-sm" id="onboarding-product-details-section" name="details_section" data-compact-product-choice>
+                    {% for code, label in [('names', 'Trade names'), ('dosage', 'Dosage form and strength'), ('ibd', 'International registration date'), ('extra', 'Дополнительно')] %}
+                    <option value="{{ code }}"{% if values.get('details_section') == code %} selected{% endif %}>{{ _(label) }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% endif %}
+            <fieldset class="product-setup-group" data-compact-product-pane="names">
+                <legend{% if onboarding %} class="visually-hidden"{% endif %}>{{ _('Trade names') }}</legend>
+                <div class="product-setup-fields">
+                    <div>
+                        <label class="form-label" for="new-product-name">{{ _('Russian trade name') }}</label>
+                        <input class="form-control" id="new-product-name" name="product_name" value="{{ values.get('product_name', '') }}"
+                               placeholder="{{ _('Enter the trade name') }}" maxlength="255" required>
+                    </div>
+                    <div>
+                        <label class="form-label" for="new-product-english">{{ _('English trade name') }}</label>
+                        <input class="form-control" id="new-product-english" name="product_name_en" value="{{ values.get('product_name_en', '') }}"
+                               placeholder="{{ _('Enter the name') }}" maxlength="255">
+                    </div>
+                </div>
+                {% if not onboarding %}{{ foreign_names(values.get("foreign_trade_names", []), for_setup=true) }}{% endif %}
+            </fieldset>
+            <fieldset class="product-setup-group" data-compact-product-pane="dosage">
+                <legend{% if onboarding %} class="visually-hidden"{% endif %}>{{ _('Dosage form and strength') }}</legend>
+                <div class="product-setup-fields">
+                    <div>
+                        <label class="form-label" for="new-product-dosage-form">{{ _('Dosage form') }}</label>
+                        <select class="form-select" id="new-product-dosage-form" name="dosage_form_id">
+                            <option value="">{{ _('Select from the catalogue') }}</option>
+                            {% for row in dosage_forms %}
+                            <option value="{{ row.id }}" {% if values.get('dosage_form_id') == row.id|string %}selected{% endif %}>{{ row.name_ru }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="new-product-strength">{{ _('Strength') }}</label>
+                        <input class="form-control" id="new-product-strength" name="strength" value="{{ values.get('strength', '') }}"
+                               placeholder="{{ _('Enter the value and unit') }}" maxlength="100">
+                    </div>
+                </div>
+            </fieldset>
+            <fieldset class="product-setup-group" data-compact-product-pane="ibd">
+                <legend{% if onboarding %} class="visually-hidden"{% endif %}>{{ _('International registration date') }}</legend>
+                <div class="product-setup-fields">
+                    <p class="product-setup-help" data-ibd-select-inn{% if substance %} hidden{% endif %}>{{ _('Select an INN to see its registration date.') }}</p>
+                    {% set has_catalogue_date = substance and substance.international_registration_dates %}
+                    {% set show_manual_date = substance and not has_catalogue_date %}
+                    <div data-ibd-catalogue{% if not has_catalogue_date %} hidden{% endif %}>
+                        {{ date_select(wizard_substances, 'new-product-ibd', date_choice, label=_('IBD'), placeholder=_('Select a date from the INN')) }}
+                        {% if not onboarding %}<p class="product-setup-help">{{ _('From the INN catalogue') }}</p>{% endif %}
+                    </div>
+                    <div data-ibd-enter{% if not show_manual_date %} hidden{% endif %}>
+                        <div>
+                            <label class="form-label" for="new-product-ibd-entered">{{ _('IBD') }}</label>
+                            <input class="form-control" id="new-product-ibd-entered" type="date" name="entered_registration_date"
+                                   value="{{ values.get('entered_registration_date', '') }}"{% if not show_manual_date %} disabled{% endif %}>
+                        </div>
+                        {% if not onboarding %}<p class="product-setup-help">{{ _('This INN has no registration date. You can enter it here.') }}</p>{% endif %}
+                        {% if has_permission('manage_reference_data') or has_permission('edit') %}
+                        {% if onboarding %}
+                        <fieldset data-ibd-scope{% if not show_manual_date or not values.get('entered_registration_date') %} hidden disabled{% endif %}>
+                            <label class="form-label" for="onboarding-product-ibd-scope">Сохранить МДР для</label>
+                            <select class="form-select" id="onboarding-product-ibd-scope" name="registration_date_scope" required>
+                                <option value="">Выберите</option>
+                                <option value="product"{% if values.get('registration_date_scope') == 'product' %} selected{% endif %}>Только этого препарата</option>
+                                <option value="substance"{% if values.get('registration_date_scope') == 'substance' %} selected{% endif %}>МНН и препаратов без МДР</option>
+                            </select>
+                        </fieldset>
+                        {% else %}
+                        <fieldset class="product-setup-group mt-3" data-ibd-scope{% if not show_manual_date or not values.get('entered_registration_date') %} hidden disabled{% endif %}>
+                            <legend>{{ _('Save this date for all products with this INN?') }}</legend>
+                            {% for code, label in [('product', 'No, only for this product'), ('substance', 'Yes, add to the catalogue and fill in missing product dates')] %}
+                            <label class="form-check product-setup-choice">
+                                <input class="form-check-input" type="radio" name="registration_date_scope" value="{{ code }}" required
+                                       {% if values.get('registration_date_scope') == code %}checked{% endif %}>
+                                <span class="form-check-label">{{ _(label) }}</span>
+                            </label>
+                            {% endfor %}
+                        </fieldset>
+                        {% endif %}
+                        {% else %}
+                        <input type="hidden" name="registration_date_scope" value="product">
+                        {% endif %}
+                    </div>
+                </div>
+            </fieldset>
+            {% if onboarding %}
+            <div class="product-setup-extra-details" data-compact-product-pane="extra">
+                <details{% if values.get('foreign_trade_names') %} open{% endif %}>
+                    <summary class="product-setup-summary">{{ _('Trade names in other countries') }}</summary>
+                    {{ foreign_names(values.get("foreign_trade_names", []), for_setup=true) }}
+                </details>
+            {% endif %}
+            <details class="product-setup-comment"{% if values.get('comment') %} open{% endif %}>
+                <summary class="product-setup-summary">{{ _('Add a comment') }}</summary>
+                <textarea class="form-control mt-2" id="new-product-comment" name="comment" aria-label="{{ _('Comment') }}">{{ values.get('comment', '') }}</textarea>
+            </details>
+            {% if onboarding %}</div>{% endif %}
+        </section>
+        </div>
+        <div class="tab-pane{{ ' active show' if step == 'ru' else '' }}" id="product-step-ru" role="tabpanel" aria-labelledby="product-step-ru-tab" data-registered-only{% if registered == 'no' %} hidden{% endif %}>
+        <section class="surface product-setup-panel" aria-labelledby="new-product-ru-title">
+            <h2 id="new-product-ru-title">{{ _('Registration certificate') }}</h2>
+            <div class="product-setup-fields">
+                <div class="product-setup-wide">
+                    <label class="form-label" for="new-ru-number">{{ _('Registration certificate number') }}</label>
+                    <input class="form-control" id="new-ru-number" name="registration_number" value="{{ values.get('registration_number', '') }}" maxlength="100">
+                </div>
+                <div>
+                    <label class="form-label" for="new-ru-date">{{ _('Date') }}</label>
+                    <input class="form-control" id="new-ru-date" name="registration_date" type="date" value="{{ values.get('registration_date', '') }}">
+                </div>
+                <div>
+                    <label class="form-label" for="new-ru-valid-until">{{ _('Certificate valid until') }}</label>
+                    <input class="form-control" id="new-ru-valid-until" name="valid_until" type="date" value="{{ values.get('valid_until', '') }}">
+                </div>
+                <div>
+                    <label class="form-label" for="new-ru-country">{{ _('Country code') }}</label>
+                    <input class="form-control" id="new-ru-country" name="country_code" value="{{ values.get('country_code', '') }}" placeholder="RU" minlength="2" maxlength="2">
+                </div>
+                {% if can_add_document %}
+                <div class="product-setup-wide">
+                    <label class="form-label" for="new-ru-file">{{ _('Registration certificate file') }}</label>
+                    <input class="form-control" id="new-ru-file" name="ru_file" type="file">
+                </div>
+                {% endif %}
+            </div>
+        </section>
+        </div>
+        <div class="tab-pane{{ ' active show' if step == 'documents' else '' }}" id="product-step-documents" role="tabpanel" aria-labelledby="product-step-documents-tab">
+        <section class="surface product-setup-panel{% if onboarding %} product-setup-compact-documents{% endif %}" aria-labelledby="new-product-documents-title"{% if onboarding %} data-compact-product-sections{% endif %}>
+            <h2 id="new-product-documents-title"{% if onboarding %} class="visually-hidden"{% endif %}><span data-registered-only{% if registered == 'no' %} hidden{% endif %}>{{ _('Documents') }}</span><span data-draft-only{% if registered != 'no' %} hidden{% endif %}>{{ _('Draft documents') }}</span></h2>
+            {% set document_labels = {'pil': 'Package leaflet', 'pi': 'Instructions for medical use'} %}
+            {% if onboarding %}
+            <div class="product-setup-section-picker">
+                <label class="visually-hidden" for="onboarding-product-document-section">Вид документа</label>
+                <select class="form-select form-select-sm" id="onboarding-product-document-section" name="document_section" data-compact-product-choice>
+                    {% for key, label, document_type, history_field in document_types if can_add_document or history_field %}
+                    <option value="{{ key }}"{% if values.get('document_section') == key %} selected{% endif %}{% if key == 'psur' and registered == 'no' %} disabled hidden{% endif %}>{{ _(document_labels.get(key, label)) }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% if can_add_document %}
+            <div class="product-setup-doc-columns" aria-hidden="true">
+                <span>Документ</span><span>{{ _('Version') }}</span><span>{{ _('Approval date') }}</span><span>{{ _('File') }}</span>
+            </div>
+            {% endif %}
+            {% endif %}
+            {% for key, label, document_type, history_field in document_types if can_add_document or history_field %}
+            {% set display_name = _(document_labels.get(key, label)) %}
+            <section class="product-setup-document" data-product-document data-compact-product-pane="{{ key }}" aria-labelledby="new-{{ key }}-title"{% if key == 'psur' %} data-registered-only{% if registered == 'no' %} hidden{% endif %}{% endif %}>
+                <div class="product-setup-document-name">
+                    <h3 id="new-{{ key }}-title">{{ display_name }}</h3>
+                    {% if history_field %}
+                    <label class="form-check product-setup-choice" data-registered-only{% if registered == 'no' %} hidden{% endif %}>
+                        <input class="form-check-input" name="{{ history_field }}" type="checkbox" value="true" data-not-developed {% if values.get(history_field) == 'true' %}checked{% endif %}>
+                        <span class="form-check-label">{{ _('Previously not developed') }}</span>
+                    </label>
+                    {% endif %}
+                </div>
+                {% if can_add_document %}
+                <div class="product-setup-document-fields" data-product-document-fields>
+                    <div>
+                        <label class="form-label" for="new-{{ key }}-version">{{ _('Version') }}</label>
+                        <input class="form-control" id="new-{{ key }}-version" name="{{ key }}_version" value="{{ values.get(key ~ '_version', '') }}"{% if not onboarding %} placeholder="—"{% endif %} maxlength="50">
+                    </div>
+                    <div>
+                        <label class="form-label" for="new-{{ key }}-date">{{ _('Approval date') }}</label>
+                        <input class="form-control" id="new-{{ key }}-date" name="{{ key }}_date" type="date" value="{{ values.get(key ~ '_date', '') }}">
+                    </div>
+                    <input class="form-control product-setup-file product-setup-wide" id="new-{{ key }}-file" name="{{ key }}_file" type="file" aria-label="{{ _('File') }} — {{ display_name }}">
+                </div>
+                {% endif %}
+            </section>
+            {% endfor %}
+        </section>
+        </div>
+    </div>
+    {% if onboarding %}</div>{% endif %}
+    <div class="product-setup-footer">
+        <button class="btn btn-outline-secondary" type="button" data-product-previous{% if step == setup_steps[0] %} disabled{% endif %}>{{ _('Back') }}</button>
+        <div>
+            {% if onboarding %}
+            <button class="btn btn-outline-secondary" type="submit" form="onboarding-product-advance" name="submit_action" value="skip" data-product-advance aria-label="К услугам и ценам"{% if step == 'documents' %} hidden{% endif %}>
+                <span class="d-none d-sm-inline">К услугам и ценам</span><span class="d-sm-none">К услугам</span>
+            </button>
+            {% else %}
+            <a class="btn btn-outline-secondary" href="/products{{ partner_query }}" data-product-cancel>{{ _('Cancel') }}</a>
+            {% endif %}
+            <button class="btn {{ 'btn-outline-primary' if onboarding else 'btn-primary' }}" type="button" data-product-next{% if step == 'documents' %} hidden{% endif %}>{{ _('Next') }} <span aria-hidden="true">→</span></button>
+            {% if onboarding %}
+            <button class="btn btn-primary" type="submit" name="save_action" value="save_add_another" data-product-repeat="Укажите статус регистрации, МНН и торговое наименование" disabled>Сохранить и добавить ещё</button>
+            <button class="btn btn-outline-primary" type="submit" name="save_action" value="save_to_services" data-product-save aria-label="Сохранить и перейти к услугам"{% if step != 'documents' %} hidden{% endif %}>
+                <span class="d-none d-sm-inline">Сохранить и перейти к услугам</span><span class="d-sm-none">Сохранить и к услугам</span>
+            </button>
+            {% else %}
+            <button class="btn btn-primary" type="submit" data-product-save{% if step != 'documents' %} hidden{% endif %}>{{ _('Save product') }}</button>
+            {% endif %}
+        </div>
+    </div>
+</form>
+<script src="{{ url_for('static', path='international_registration_date.js') }}?v=2"></script>
+<script src="{{ url_for('static', path='product_new.js') }}?v=11" defer></script>

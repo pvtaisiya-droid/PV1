@@ -1,0 +1,54 @@
+{% macro period_table(entries, label, today, day, period, stage, report_label) %}
+<div class="table-responsive psur-period-table">
+    <table class="table table-sm align-middle mb-0" aria-label="{{ label }}">
+        <thead><tr><th scope="col">Отчёт и период</th><th scope="col">ЛП, РУ и формы</th><th scope="col">Подача в РО</th><th scope="col">Состояние</th></tr></thead>
+        <tbody>
+            {% for entry in entries %}
+            {% set report = entry.report %}
+            {% set confirmed = report.first_confirmed_filing %}
+            <tr>
+                <td>
+                    <a href="/psur/reports/{{ report.number }}#report-details">{{ report_label(report) }}</a>
+                    <small class="d-block text-secondary text-nowrap">{{ period(report) }}</small>
+                </td>
+                <td>
+                    {% for item in entry.scope %}
+                    <div>{{ item.product_name }}{% if item.registration %} · {{ item.registration }}{% endif %}{% if item.form %} · {{ item.form }}{% endif %}</div>
+                    {% else %}—{% endfor %}
+                </td>
+                <td class="text-nowrap">
+                    <div><small class="text-secondary">План</small> {{ day(report.plan.due_date_submission) }}</div>
+                    <div><small class="text-secondary">Факт</small> {% if confirmed %}<a class="psur-filing-link" href="/psur/reports/{{ report.number }}#filings">{{ day(confirmed.filing_date) }}</a>{% else %}—{% endif %}</div>
+                    {% if report.status in ('planned', 'drafting', 'rejected') and report.plan.due_date_submission and report.plan.due_date_submission < today %}
+                    <small class="text-danger">Срок истёк</small>
+                    {% endif %}
+                </td>
+                <td>
+                    <span class="psur-stage text-nowrap" data-stage="{{ report.status }}">{{ stage(report.status) }}</span>
+                    {% if report.recorded_versions or report.versions|selectattr('document')|list %}
+                    <small class="d-block text-secondary">Версии {{ report.version_numbers|join(', ') }}</small>
+                    {% elif report.status in ('planned', 'drafting') %}<small class="d-block text-secondary">Файла ещё нет</small>{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endmacro %}
+
+{% macro subject_periods(subject, today, day, period, stage, report_label) %}
+<h3 class="h6 mb-2">В плане и в работе · {{ subject.active|length }}</h3>
+{% if subject.active %}
+    {{ period_table(subject.active, 'В плане и в работе', today, day, period, stage, report_label) }}
+{% else %}<p class="text-secondary mb-0">Неподанных отчётов нет.</p>{% endif %}
+<h3 class="h6 mt-3 mb-2">Поданные и принятые · {{ subject.sent|length }}</h3>
+{% if subject.sent %}
+    {{ period_table(subject.sent, 'Поданные и принятые', today, day, period, stage, report_label) }}
+{% else %}<p class="text-secondary mb-0">Поданных отчётов нет.</p>{% endif %}
+{% if subject.archive %}
+<details class="mt-3">
+    <summary>Архивные записи с неполными сведениями · {{ subject.archive|length }}</summary>
+    <div class="mt-2">{{ period_table(subject.archive, 'Архивные записи', today, day, period, stage, report_label) }}</div>
+</details>
+{% endif %}
+{% endmacro %}

@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% block title %}{{ _(page_title) }} — {{ _('PV System') }}{% endblock %}
+{% block body_class %}journal-workspace-page{% endblock %}
+{% macro badge(card) -%}<a class="journal-card-badge journal-kind-{{ card.kind }}" href="{{ card.href }}">{{ card.number }}</a>{%- endmacro %}
+{% macro short_date(value) -%}{{ value.strftime('%d.%m.%Y') if value else '—' }}{%- endmacro %}
+{% block content %}
+<span data-medical-list-sync hidden></span>
+<span data-quality-list-sync hidden></span>
+<script defer src="{{ url_for('static', path='quality_complaints.js') }}?v=20261120-1"></script>
+<script defer src="{{ url_for('static', path='medical_requests.js') }}?v=20261120-1"></script>
+<link rel="stylesheet" href="{{ url_for('static', path='message_journal.css') }}?v=20261205-archive">
+<section class="journal-workspace" aria-labelledby="journal-title">
+    {% include "_journal_navigation.html" %}
+    <header class="journal-heading">
+        <h1 id="journal-title">{{ 'Входящие сообщения' if request.state.lang == 'ru' else 'Incoming messages' }}</h1>
+        <div class="journal-actions">
+            <a class="btn btn-outline-secondary btn-sm" href="/message-journal">{{ _('Reset filters') }}</a>
+            <button class="btn btn-outline-primary btn-sm" type="button" data-export-preview aria-controls="journal-export-preview" aria-expanded="false">{{ _('Состав выгрузки') }}</button>
+            {% if has_permission('export') %}<button class="btn btn-primary btn-sm icon-button" type="submit" form="journal-filters" formaction="/message-journal/export.xlsx" name="layout" value="workspace"><i data-lucide="download"></i><span>{{ _('Выгрузить Excel') }}</span></button>{% endif %}
+        </div>
+    </header>
+    <nav class="journal-presets" aria-label="{{ _('Quick export scenarios') }}">
+        {% for key, label, href in scenarios %}<a class="journal-preset {% if selected_preset == key %}active{% endif %}" href="{{ href }}" {% if selected_preset == key %}aria-current="page"{% endif %}>{{ _(label) }}</a>{% endfor %}
+    </nav>
+    <div class="journal-compact-presets"><label for="journal-preset">{{ _('Выборка') }}</label><select id="journal-preset" class="form-select form-select-sm" data-journal-navigation>{% for key, label, href in scenarios %}<option value="{{ href }}" {% if selected_preset == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></div>
+    <button class="journal-mobile-filter btn btn-outline-secondary btn-sm" type="button" data-filter-toggle aria-controls="journal-filters" aria-expanded="false">{{ _('Filters') }}</button>
+    <form class="journal-filters" id="journal-filters" method="get" action="/message-journal">
+        <input type="hidden" name="preset" value="{{ selected_preset }}">
+        {% if filters.route_kind %}<input type="hidden" name="route_kind" value="{{ filters.route_kind }}">{% endif %}
+        {% if filters.product_id %}<input type="hidden" name="product_id" value="{{ filters.product_id }}">{% endif %}
+        <label>{{ _('Получено с') }}<input class="form-control form-control-sm" type="date" name="date_from" value="{{ filters.date_from or '' }}"></label>
+        <label>{{ _('По включительно') }}<input class="form-control form-control-sm" type="date" name="date_to" value="{{ filters.date_to or '' }}"></label>
+        {{ partner_picker(partners, 'message-journal-partner', 'partner_id', _('Partner'), _('Все партнёры'), filters.partner_id, compact=true, remember=true) }}
+        <label>{{ _('Канал получения') }}<select class="form-select form-select-sm" name="channel"><option value="">{{ _('Все каналы') }}</option>{% for channel in channel_options %}<option value="{{ channel }}" {% if filters.channel == channel %}selected{% endif %}>{{ _(channel_labels.get(channel, channel)) }}</option>{% endfor %}</select></label>
+        <label>{{ _('Статус записи') }}<select class="form-select form-select-sm" name="status_filter"><option value="">{{ _('Все статусы') }}</option>{% for status in status_options %}<option value="{{ status }}" {% if filters.status_filter == status %}selected{% endif %}>{{ _(status) }}</option>{% endfor %}</select></label>
+        {% if filters.route_kind == 'medical' %}<label class="journal-request-filter">{{ _('Вид запроса') }}<select class="form-select form-select-sm" name="request_type"><option value="">{{ _('Все виды запросов') }}</option>{% for kind, label in request_types.items() %}<option value="{{ kind }}" {% if filters.request_type == kind %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></label>{% endif %}
+        <label class="journal-search">{{ _('Search') }}<input class="form-control form-control-sm" type="search" name="search" value="{{ filters.search }}" placeholder="{{ _('Номер или содержание') }}"></label>
+        <button class="btn btn-primary btn-sm journal-apply" type="submit">{{ _('Apply filters') }}</button>
+    </form>
+    <div class="journal-summary" aria-live="polite">
+        <div><span>{{ _('Входящих') }}: {{ incoming_count }} · {{ _('Связанных карточек') }}: {{ card_count }}</span></div>
+        <div class="journal-legend">{% for kind, label in card_labels.items() %}<span class="journal-kind-{{ kind }}"><span aria-hidden="true" class="journal-legend-dot"></span>{{ _(label) }}</span>{% endfor %}</div>
+    </div>
+    {% if unlinked_count %}<p class="journal-period-note">{{ _('Входящие без зарегистрированной карточки выбранного направления') }}: {{ unlinked_count }}. {{ _('Они доступны в общей выборке входящих.') }}</p>{% endif %}
+    <div class="journal-work-area" id="journal-results" tabindex="0" role="region" aria-label="{{ _('Журнал сообщений') }}">
+        <table class="journal-table">
+            <thead><tr>{% if not filters.route_kind %}<th scope="col">{{ _('Входящее') }}</th><th scope="col">{{ _('От кого / канал') }}</th><th scope="col">{{ _('Краткое содержание') }}</th><th scope="col">{{ _('Partner') }}</th><th scope="col">{{ _('Связанные карточки') }}</th><th scope="col">{{ _('Status') }}</th>
+            {% elif filters.route_kind == 'pv' %}<th scope="col">{{ _('ИСНР / входящее') }}</th><th scope="col">{{ _('Получено / партнёр') }}</th><th scope="col">{{ _('Препарат и событие') }}</th><th scope="col">{{ _('Тип / версия') }}</th><th scope="col">{{ _('Серьёзность') }}</th><th scope="col">{{ _('Status') }}</th>
+            {% elif filters.route_kind == 'medical' %}<th scope="col">{{ _('Запрос / входящее') }}</th><th scope="col">{{ _('Получено / партнёр') }}</th><th scope="col">{{ _('Вид / направление') }}</th><th scope="col">{{ _('Суть запроса') }}</th><th scope="col">{{ _('Статус / результат') }}</th><th scope="col">{{ _('Срок') }}</th>
+            {% elif filters.route_kind == 'quality' %}<th scope="col">{{ _('Карточка / входящее') }}</th><th scope="col">{{ _('Получено / партнёр') }}</th><th scope="col">{{ _('Препарат / серия') }}</th><th scope="col">{{ _('Суть претензии') }}</th><th scope="col">{{ _('Статус / результат') }}</th><th scope="col">{{ _('Срок') }}</th>
+            {% else %}<th scope="col">{{ _('Карточка / входящее') }}</th><th scope="col">{{ _('Получено / партнёр') }}</th><th scope="col">{{ _('Суть обращения') }}</th><th scope="col">{{ _('Кому передано') }}</th><th scope="col">{{ _('Статус / результат') }}</th><th scope="col">{{ _('Срок') }}</th>{% endif %}</tr></thead>
+            <tbody>{% for entry, card in display_rows %}
+                <tr>
+                {% if not card %}
+                    <td><a class="journal-message-number" href="{{ entry.href }}">{{ entry.number or '—' }}</a><small>{{ short_date(entry.received_date) }}{% if entry.received_time %} · {{ entry.received_time }}{% endif %}</small></td>
+                    <td>{{ entry.sender or '—' }}<small>{{ _(channel_labels.get(entry.channel, entry.channel)) or '—' }}</small></td>
+                    <td class="journal-description">{{ entry.summary|truncate(230) or '—' }}</td><td>{{ entry.partner_name or '—' }}</td>
+                    <td class="journal-related"><div class="journal-badges">{% for linked in entry.cards %}{{ badge(linked) }}{% else %}<span class="journal-muted">{{ _('Нет связанных карточек') }}</span>{% endfor %}</div>{% if entry.cards %}<button class="journal-expand" type="button" data-card-toggle aria-expanded="false" aria-controls="journal-details-{{ loop.index }}">{{ _('Показать карточки') }}</button>{% endif %}</td>
+                    <td><span class="journal-status {% if entry.is_unprocessed %}journal-status-new{% endif %}">{{ _(entry.status) }}</span></td>
+                {% else %}
+                    <td>{{ badge(card) }}<a class="journal-parent-link" href="{{ entry.href }}">{{ entry.number }}</a></td><td>{{ short_date(entry.received_date) }}<small>{{ entry.partner_name or '—' }}</small></td>
+                    {% if card.kind == 'pv' %}<td>{{ card.product_names|join(', ') or '—' }}<small>{{ card.summary|truncate(230) or '—' }}</small></td><td>{{ _(card.report_type) or '—' }}<small>{{ _('Версия') }} {{ card.version if card.version else '—' }}</small></td><td>{{ _(card.seriousness) or '—' }}</td><td>{{ _(card.status) }}</td>
+                    {% elif card.kind == 'medical' %}<td>{{ _(request_types.get(card.request_type, card.request_type)) }}<small>{{ _(card.direction) or _('Направление не указано') }}</small></td><td>{{ card.summary|truncate(230) or '—' }}</td><td>{{ _(card.status) }}<small>{{ card.result or '—' }}</small></td><td>{{ short_date(card.due_date) }}</td>
+                    {% elif card.kind == 'quality' %}<td>{{ card.product_names|join(', ') or '—' }}<small>{{ _('Серия') }}: {{ card.batch or '—' }}</small></td><td>{{ card.summary|truncate(230) or '—' }}</td><td><span class="quality-status">{{ _(card.status) }}</span><small>{{ card.result or '—' }}</small></td><td>{{ short_date(card.due_date) }}</td>
+                    {% else %}<td>{{ card.summary|truncate(230) or '—' }}</td><td>{{ card.responsible or '—' }}</td><td>{{ _(card.status) }}<small>{{ card.result or '—' }}</small></td><td>{{ short_date(card.due_date) }}</td>{% endif %}
+                {% endif %}
+                </tr>
+                {% if not card and entry.cards %}<tr class="journal-detail-row" id="journal-details-{{ loop.index }}" hidden><td colspan="6"><div class="journal-details-grid">{% for linked in entry.cards %}<article class="journal-detail-card journal-kind-{{ linked.kind }}"><header><strong>{{ _(card_labels[linked.kind]) }}</strong>{{ badge(linked) }}</header><p>{{ linked.summary or '—' }}</p><dl><div><dt>{{ _('Status') }}</dt><dd>{{ _(linked.status) or '—' }}</dd></div>{% if linked.product_names %}<div><dt>{{ _('Products') }}</dt><dd>{{ linked.product_names|join(', ') }}</dd></div>{% endif %}{% if linked.kind == 'medical' %}<div><dt>{{ _('Вид запроса') }}</dt><dd>{{ _(request_types.get(linked.request_type, linked.request_type)) }}</dd></div><div><dt>{{ _('Направление запроса') }}</dt><dd>{{ _(linked.direction) or _('Направление не указано') }}</dd></div>{% endif %}{% if linked.due_date %}<div><dt>{{ _('Срок') }}</dt><dd>{{ short_date(linked.due_date) }}</dd></div>{% endif %}{% if linked.result %}<div><dt>{{ _('Результат') }}</dt><dd>{{ linked.result }}</dd></div>{% endif %}{% if linked.related_numbers %}<div><dt>{{ _('Связанные карточки') }}</dt><dd>{{ linked.related_numbers|join(', ') }}</dd></div>{% endif %}</dl><a href="{{ linked.href }}">{{ _('Открыть карточку') }}</a></article>{% endfor %}</div></td></tr>{% endif %}
+            {% else %}<tr><td colspan="6" class="journal-empty"><i data-lucide="inbox"></i><strong>{{ _('No records match the filters.') }}</strong><span>{{ _('Измените фильтры или выберите другую выборку.') }}</span></td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    <section class="journal-work-area journal-export-preview" id="journal-export-preview" tabindex="0" aria-labelledby="export-preview-title" hidden>
+        <header><div><h2 id="export-preview-title">{{ _('Состав выгрузки') }}</h2><p>{{ _('The download includes all matching records across all pages.') }}</p></div><button class="btn btn-outline-secondary btn-sm" type="button" data-export-preview>{{ _('Вернуться к журналу') }}</button></header>
+        {% for name, columns, count in export_sheets %}<article class="journal-export-sheet{% if name == 'Качество' %} journal-kind-quality{% endif %}"><h3>{{ name }} <span>{{ count }} {{ _('records') }}</span></h3><p>{{ columns|join(' · ') }}</p></article>{% endfor %}
+        <p class="journal-export-note" data-help-hint>{{ _('Даты сохраняются как даты Excel, номера — как текст. Заголовки закреплены, фильтры включены.') }}</p>
+    </section>
+    {% if row_pagination.pages > 1 %}<footer class="journal-footer">{% with pagination=row_pagination %}{% include "_pagination.html" %}{% endwith %}</footer>{% endif %}
+</section>
+<script src="{{ url_for('static', path='message_journal.js') }}?v=20261119-1"></script>
+{% endblock %}

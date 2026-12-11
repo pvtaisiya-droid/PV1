@@ -1,0 +1,106 @@
+{% from "_case_icsr_form_list.html" import icsr_form_list with context %}
+<section class="surface icsr-card">
+    <div class="icsr-card-heading">
+        <h2>Передача по получателям</h2>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn icsr-button btn-sm" href="/submissions">Журнал передач</a>
+            {% if has_permission('create') %}<button class="btn btn-primary btn-sm" type="button" data-icsr-dialog="icsr-new-submission">Добавить передачу</button>{% endif %}
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle">
+            <thead><tr><th>{{ _('No.') }}</th><th>{{ _('Recipient') }}</th><th>{{ _('Status') }}</th><th>{{ _('Due') }}</th><th>{{ _('Submitted') }}</th><th>Подтверждение</th></tr></thead>
+            <tbody>
+            {% for submission in case.submissions if not submission.is_deleted %}
+            <tr>
+                <td>{{ submission.submission_number }}</td><td>{{ submission.recipient_partner.partner_name if submission.recipient_partner else _(submission.recipient_type) }}</td>
+                <td><span class="status-pill">{{ _(submission.submission_status) }}</span></td>
+                <td>{{ submission.due_date or "—" }}</td><td>{{ submission.submitted_at or "—" }}</td>
+                <td>{{ submission.acknowledgement_code or '' }} {{ submission.acknowledged_at or '' }}{% if not submission.acknowledgement_code and not submission.acknowledged_at %}—{% endif %}</td>
+            </tr>
+            {% else %}<tr><td colspan="6" class="text-secondary">{{ _('No submissions.') }}</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% if has_permission('create') %}
+<dialog class="icsr-dialog" id="icsr-new-submission" aria-labelledby="icsr-submission-heading">
+    <div class="icsr-dialog-heading">
+        <h2 id="icsr-submission-heading">Запись о передаче</h2>
+        <form method="dialog"><button class="btn icsr-button btn-sm" aria-label="Закрыть">×</button></form>
+    </div>
+        <form class="icsr-dialog-content row g-2 m-0" method="post" action="/cases/{{ case.id }}/submissions">
+            <input type="hidden" name="expected_object_version" value="{{ case.version }}">
+            <div class="col-12">
+                {{ partner_picker(partners, 'case-recipient-partner', 'recipient_partner_id', _('Recipient partner'), _('None')) }}
+            </div>
+            <div class="col-md-6"><label class="form-label">{{ _('Type') }}</label><input class="form-control" name="submission_type" value="icsr"></div>
+            <div class="col-md-6"><label class="form-label">{{ _('Format') }}</label><input class="form-control" name="submission_format" value="email"></div>
+            <div class="col-md-6"><label class="form-label">{{ _('Status') }}</label><input class="form-control" name="submission_status" value="planned"></div>
+            <div class="col-md-6"><label class="form-label">{{ _('Due date') }}</label><input class="form-control" type="date" name="due_date"></div>
+            <div class="col-12"><button class="btn btn-outline-primary w-100 icon-button" type="submit"><i data-lucide="send"></i><span>{{ _('Create Submission') }}</span></button></div>
+        </form>
+</dialog>
+{% endif %}
+
+<section class="surface icsr-card">
+    <div class="icsr-card-heading"><h2>Документы для передачи</h2></div>
+    {{ icsr_form_list(icsr_drafts|selectattr('status', 'equalto', 'prepared')|list, compact=true, preview_only=true, empty='Подготовленных форм пока нет.') }}
+</section>
+        {% if has_permission('upload') or has_permission('create') or has_permission('manage_document_versions') %}
+        <details class="surface mb-3">
+            <summary class="fw-semibold">Прикрепить документ</summary>
+            <form class="row g-3" method="post" action="/documents" enctype="multipart/form-data">
+                <input type="hidden" name="case_id" value="{{ case.id }}">
+<input type="hidden" name="expected_related_version" value="{{ case.version }}">
+                <input type="hidden" name="return_to_case_id" value="{{ case.id }}">
+                <div class="col-md-4"><label class="form-label">{{ _('Document title') }} *</label><input class="form-control" name="document_title" required></div>
+                <div class="col-md-3"><label class="form-label">{{ _('Document type') }}</label><select class="form-select" name="document_type"><option value="other" selected>{{ _('other') }}</option><option value="incoming request">{{ _('incoming request') }}</option><option value="audit">{{ _('audit') }}</option></select></div>
+                <div class="col-md-5"><label class="form-label">Файл *</label><input class="form-control" type="file" name="document_file" required></div>
+                <div class="col-12"><label class="form-label">{{ _('Comment') }}</label><input class="form-control" name="comment"></div>
+                <div class="col-12"><button class="btn btn-primary icon-button" type="submit"><i data-lucide="upload"></i><span>Прикрепить документ</span></button></div>
+            </form>
+        </details>
+        {% endif %}
+        <details class="surface mb-3">
+            <summary class="fw-semibold">Документы случая</summary>
+            {% set case_document_ids = case.attachments|map(attribute='id')|list %}
+            {% set source_documents = case.safety_report.attachments if case.safety_report else [] %}
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>Связь</th><th>{{ _('Document title') }}</th><th>{{ _('File name') }}</th><th>{{ _('Document type') }}</th><th>{{ _('Version') }}</th><th>{{ _('Document date') }}</th><th>{{ _('Size') }}</th><th>{{ _('Actions') }}</th></tr></thead>
+                    <tbody>
+                    {% for attachment in case.attachments %}
+                    <tr>
+                        <td>ИСНР</td><td>{{ attachment.document_title or "" }}</td><td>{{ attachment.file_name }}</td><td>{{ attachment.document_type or attachment.attachment_type or "" }}</td><td>{{ attachment.document_version or "" }}</td><td>{{ attachment.document_date or "" }}</td><td>{% if attachment.file_size_bytes is not none %}{{ attachment.file_size_bytes }} Б{% endif %}</td>
+                        <td><a class="btn btn-outline-primary btn-sm icon-button" href="/documents/{{ attachment.id }}/download"><i data-lucide="download"></i><span>{{ _('Download') }}</span></a></td>
+                    </tr>
+                    {% endfor %}
+                    {% for attachment in source_documents if attachment.id not in case_document_ids %}
+                    <tr>
+                        <td>Исходное сообщение</td><td>{{ attachment.document_title or "" }}</td><td>{{ attachment.file_name }}</td><td>{{ attachment.document_type or attachment.attachment_type or "" }}</td><td>{{ attachment.document_version or "" }}</td><td>{{ attachment.document_date or "" }}</td><td>{% if attachment.file_size_bytes is not none %}{{ attachment.file_size_bytes }} Б{% endif %}</td>
+                        <td><a class="btn btn-outline-primary btn-sm icon-button" href="/documents/{{ attachment.id }}/download"><i data-lucide="download"></i><span>{{ _('Download') }}</span></a></td>
+                    </tr>
+                    {% endfor %}
+                    {% if not case.attachments and not source_documents %}
+                    <tr><td colspan="8" class="text-secondary">Документы пока не добавлены.</td></tr>
+                    {% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        <details class="surface mb-3">
+            <summary class="fw-semibold">{{ _('E2B messages and versions') }}</summary>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>{{ _('Message ID') }}</th><th>{{ _('Version') }}</th><th>{{ _('Sender') }}</th><th>{{ _('Receiver') }}</th><th>{{ _('Type') }}</th><th>{{ _('XML checksum') }}</th></tr></thead>
+                    <tbody>
+                    {% for transmission in case.e2b_transmissions %}
+                    <tr><td>{{ transmission.message_identifier or "" }}</td><td>{{ transmission.message_version or "" }}</td><td>{{ transmission.sender or "" }}</td><td>{{ transmission.receiver or "" }}</td><td>{{ transmission.followup_type or transmission.message_type or "" }}</td><td class="small text-break">{{ transmission.xml_checksum_sha256 or "" }}</td></tr>
+                    {% else %}
+                    <tr><td colspan="6" class="text-secondary">{{ _('No E2B transmissions.') }}</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>

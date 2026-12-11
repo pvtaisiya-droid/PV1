@@ -1,13 +1,36 @@
 {% extends "base.html" %}
 {% from "_product_fields.html" import substance_badges, dosage_form_label with context %}
+{% from "_dra_select.html" import dra_select, dra_archive_toggle, dra_label with context %}
+{% macro status_label(status) -%}
+{{ (_(status)|capitalize) if status == 'archived' else _(status) if status else _('None') }}
+{%- endmacro %}
+{% macro product_actions(product) %}
+<div class="product-register-actions">
+    <a class="btn btn-outline-secondary btn-sm icon-only" href="/products/{{ product.id }}" title="{{ _('View') }}" aria-label="{{ _('View') }}"><i data-lucide="eye"></i></a>
+    {% if has_permission('edit') or has_permission('manage_reference_data') %}
+    <a class="btn btn-outline-primary btn-sm icon-only" href="/products/{{ product.id }}?edit=1" title="{{ _('Edit') }}" aria-label="{{ _('Edit') }}"><i data-lucide="pencil"></i></a>
+    {% endif %}
+    {% if has_permission('soft_delete') or has_permission('manage_reference_data') %}
+    <form method="post" action="/products/{{ product.id }}/delete">
+        <input type="hidden" name="expected_version" value="{{ product.version }}">
+        <button class="btn btn-outline-danger btn-sm icon-only" type="submit" title="{{ _('Delete') }}" aria-label="{{ _('Delete') }}" data-confirm-message="{{ _('Delete product confirmation') }}"><i data-lucide="trash-2"></i></button>
+    </form>
+    {% endif %}
+</div>
+{% endmacro %}
 {% block title %}{{ _('Products') }} - {{ _('PV System') }}{% endblock %}
+{% block body_class %}pv-products-page{% endblock %}
 
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
         <h1 class="h3 mb-1">{{ _('Products') }}</h1>
-        <div class="text-secondary small">{{ filtered_count|default(products|length) }} {{ _('products') }}</div>
+        <div class="text-secondary small">{{ _('Register positions and cards', positions=filtered_count, cards=card_count) }}</div>
     </div>
+    <div class="d-flex flex-wrap gap-2">
+    {% if has_permission('create') or has_permission('manage_reference_data') %}
+    <a class="btn btn-primary btn-sm icon-button" href="/products/new{% if filters.partner_id %}?partner_id={{ filters.partner_id|urlencode }}{% endif %}" id="add-product"><i data-lucide="plus"></i><span>{{ _('Add product') }}</span></a>
+    {% endif %}
     {% if has_permission('export') %}
         {% if filters.partner_id %}
         <a class="btn btn-outline-secondary btn-sm icon-button" href="/api/products/export.xlsx?partner_id={{ filters.partner_id }}"><i data-lucide="download"></i><span>{{ _('Export to Excel') }}</span></a>
@@ -15,6 +38,7 @@
         <button class="btn btn-outline-secondary btn-sm icon-button" type="button" disabled title="Сначала выберите ДРУ"><i data-lucide="download"></i><span>{{ _('Export to Excel') }}</span></button>
         {% endif %}
     {% endif %}
+    </div>
 </div>
 
 {% if message %}
@@ -27,7 +51,7 @@
 <div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>
 {% endif %}
 {% if created_product %}
-<section class="surface mb-4" aria-label="{{ _('Product saved.') }}">
+<section class="surface" aria-label="{{ _('Product saved.') }}">
     <p class="mb-2"><strong>{{ created_product.product_name }}</strong> — {{ _('Open the product card to complete its details.') }}</p>
     <div class="d-flex flex-wrap gap-2">
         <a class="btn btn-primary icon-button" href="/products/{{ created_product.id }}?edit=1"><i data-lucide="file-pen-line"></i><span>{{ _('Open product card') }}</span></a>
@@ -36,52 +60,129 @@
 </section>
 {% endif %}
 
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Search') }}</h2>
-    <form class="row g-2 align-items-end" method="get" action="/products">
-        <div class="col-md-4">
-            <label class="form-label">{{ _('Search') }}</label>
-            <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('Trade name') }}, {{ _('Active substance') }} or {{ _('Comment') }}">
+<section class="surface product-filters" aria-label="{{ _('Search') }}">
+    {% set show_archive = filters.include_archived or (partners|selectattr('id', 'equalto', filters.partner_id)|selectattr('partner_type', 'equalto', 'archive')|list) %}
+    <form class="row g-2 align-items-end" method="get" action="/products" data-dra-picker>
+        <div class="col-12 col-md-4">
+            <label class="form-label" for="product-filter-search">{{ _('Search') }}</label>
+            <input class="form-control form-control-sm" id="product-filter-search" name="search" value="{{ filters.search }}" placeholder="{{ _('Product register search hint') }}">
         </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('DRA') }}</label>
-            <select class="form-select" name="partner_id">
-                <option value="">{{ _('All') }}</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+        <div class="col-6 col-md-3">
+            <label class="form-label" for="product-filter-dra">{{ _('DRA') }}</label>
+            {{ dra_select(partners, 'product-filter-dra', 'partner_id', _('All'), filters.partner_id, compact=true, include_archived=show_archive) }}
         </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Status') }}</label>
-            <select class="form-select" name="status_filter">
+        <div class="col-6 col-md-2">
+            <label class="form-label" for="product-filter-status">{{ _('Status') }}</label>
+            <select class="form-select form-select-sm" id="product-filter-status" name="status_filter">
                 <option value="">{{ _('All') }}</option>
                 {% for status in status_options %}
-                <option value="{{ status }}" {% if filters.status_filter == status %}selected{% endif %}>{{ _(status) }}</option>
+                <option value="{{ status }}" {% if filters.status_filter == status %}selected{% endif %}>{{ status_label(status) }}</option>
                 {% endfor %}
             </select>
         </div>
         <div class="col-md-3 d-flex flex-wrap gap-2">
-            <button class="btn btn-primary icon-button" type="submit"><i data-lucide="search"></i><span>{{ _('Search') }}</span></button>
-            <a class="btn btn-outline-secondary icon-button" href="/products"><i data-lucide="x"></i><span>{{ _('Clear search') }}</span></a>
+            <button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="search"></i><span>{{ _('Search') }}</span></button>
+            <a class="btn btn-outline-secondary btn-sm icon-only" href="/products" title="{{ _('Clear search') }}" aria-label="{{ _('Clear search') }}"><i data-lucide="x"></i></a>
+        </div>
+        <div class="col-12 d-flex flex-wrap gap-2 column-gap-4">
+            <label class="form-check small mb-0">
+                <input class="form-check-input" type="checkbox" name="repeated_registrations" value="1" {% if filters.repeated_registrations %}checked{% endif %}>
+                <span class="form-check-label">{{ _('Only repeated registration numbers') }}</span>
+            </label>
+            {{ dra_archive_toggle('product-filter-dra', name='include_archived', checked=show_archive) }}
         </div>
     </form>
 </section>
 
+<div class="product-list-layout{% if unlinked_products %} with-unlinked{% endif %}">
+<section class="surface product-register">
+    <h2 class="h6 section-title mb-2" id="product-list-title">{{ _('Product List') }}</h2>
+    <div class="product-status-legend" aria-label="{{ _('Status') }}">
+        <span><i class="product-status-dot" data-status="registration_active" aria-hidden="true"></i>{{ _('registration_active') }}</span>
+        <span><i class="product-status-dot" data-status="registration_in_progress" aria-hidden="true"></i>{{ _('registration_in_progress') }}</span>
+        <span><i class="product-status-dot" data-status="inactive" aria-hidden="true"></i>{{ _('inactive') }}</span>
+        <span><i class="product-status-dot" data-status="archived" aria-hidden="true"></i>{{ status_label('archived') }}</span>
+        <span><i class="product-status-dot" data-status="ma_change" aria-hidden="true"></i>{{ _('ma_change') }}</span>
+    </div>
+    <div class="product-register-scroll" tabindex="0" role="region" aria-labelledby="product-list-title">
+    <table class="table table-hover align-middle product-register-table">
+        <colgroup><col class="product-col-dra"><col class="product-col-name"><col class="product-col-dosage"><col class="product-col-ru"><col class="product-col-actions"></colgroup>
+        <thead><tr><th>{{ _('DRA') }}</th><th>{{ _('Trade name') }}<br><span class="fw-normal">{{ _('Active substance') }}</span></th><th>{{ _('Dosage form') }}<br><span class="fw-normal">{{ _('Strength') }}</span></th><th>{{ _('Registration certificate number') }}</th><th>{{ _('Actions') }}</th></tr></thead>
+        <tbody>
+        {% for row in product_rows %}
+        {% set product = row.products[0] %}
+        <tr>
+            <td data-label="{{ _('DRA') }}">{{ dra_label(product.mah_partner) if product.mah_partner else _('No DRA link') }}</td>
+            <td class="product-cell-name" data-label="{{ _('Trade name') }} / {{ _('Active substance') }}">
+                <div class="product-register-name">
+                    {% if row.products|length == 1 %}
+                    <span class="product-status-dot" data-status="{{ product.display_status }}" title="{{ _('Status') }}: {{ status_label(product.display_status) }}" role="img" aria-label="{{ _('Status') }}: {{ status_label(product.display_status) }}"></span>
+                    {% endif %}
+                    <div><a class="product-trade-name" href="/products/{{ product.id }}">{{ product.product_name }}</a>{{ substance_badges(product) }}</div>
+                </div>
+            </td>
+            <td data-label="{{ _('Dosage form') }} / {{ _('Strength') }}"><div>{{ dosage_form_label(product) }}</div><div class="text-secondary small">{{ product.strength or '' }}</div></td>
+            <td data-label="{{ _('Registration certificate number') }}">
+                {% if row.registrations %}
+                <ul class="list-unstyled mb-0 product-register-certificates">
+                    {% for registration in row.registrations %}
+                    <li>
+                        {% if row.products|length > 1 and not registration.repeated %}
+                        <a class="fw-semibold" href="/products/{{ registration.product.id }}">{{ registration.number }}</a>
+                        {% else %}<span class="fw-semibold">{{ registration.number }}</span>{% endif %}
+                        {% if registration.country %}<span class="text-secondary small">{{ registration.country }}</span>{% endif %}
+                        {% if registration.statuses %}
+                        <div class="text-secondary small">{% for status in registration.statuses %}{{ status_label(status) }}{% if not loop.last %} / {% endif %}{% endfor %}</div>
+                        {% endif %}
+                        {% if registration.status_conflict %}
+                        <div class="small text-warning-emphasis fw-semibold">{{ _('Conflicting registration statuses') }}</div>
+                        {% elif registration.repeated %}
+                        <div class="small text-warning-emphasis fw-semibold">{{ _('Repeated registration number') }}</div>
+                        {% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}<span class="text-secondary">{{ _('No registration number recorded') }}</span>
+                {% if product.display_status %}<div class="text-secondary small">{{ status_label(product.display_status) }}</div>{% endif %}
+                {% endif %}
+            </td>
+            <td data-label="{{ _('Actions') }}">
+                {% if row.products|length > 1 %}
+                <details class="product-register-cards">
+                    <summary>{{ _('Register card count', count=row.products|length) }}</summary>
+                    <ul class="list-unstyled mb-0 product-register-certificates">
+                        {% for card in row.products %}
+                        <li>
+                            <a class="small" href="/products/{{ card.id }}">{{ card.product_code }}</a>
+                            {{ product_actions(card) }}
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </details>
+                {% else %}{{ product_actions(product) }}{% endif %}
+            </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="empty-state-cell"><div class="empty-state text-secondary"><i data-lucide="search"></i><span>{% if filters.active and total_count %}{{ _('No records match the filters.') }}{% else %}{{ _('No products yet.') }}{% endif %}</span></div></td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+</section>
 {% if unlinked_products %}
-<section class="surface mb-4 product-unlinked-section">
-    <h2 class="h6 section-title">{{ _('Products without DRA links') }}</h2>
-    <div class="product-unlinked-list">
+<section class="surface product-unlinked-section" data-dra-picker>
+    <h2 class="h6 section-title mb-2" id="unlinked-products-title">{{ _('Products without DRA links') }}</h2>
+    {% if has_permission('edit') or has_permission('manage_reference_data') %}
+    {{ dra_archive_toggle('unlinked-product-list') }}
+    {% endif %}
+    <div class="product-unlinked-list" id="unlinked-product-list" tabindex="0" role="region" aria-labelledby="unlinked-products-title">
     {% for product in unlinked_products %}
         <div class="product-unlinked-entry">
             <div><a class="fw-semibold" href="/products/{{ product.id }}">{{ product.product_name }}</a>{{ substance_badges(product) }}</div>
             {% if has_permission('edit') or has_permission('manage_reference_data') %}
             <form class="product-unlinked-link-form" method="post" action="/products/{{ product.id }}/partner-link">
                 <input type="hidden" name="expected_version" value="{{ product.version }}">
-                <select class="form-select form-select-sm" name="mah_partner_id" required aria-label="{{ _('DRA') }}">
-                    <option value="" disabled selected>{{ _('Select DRA') }}</option>
-                    {% for partner in partners %}<option value="{{ partner.id }}">{{ partner.partner_name }}</option>{% endfor %}
-                </select>
+                {{ dra_select(partners, 'product-link-dra-' ~ product.id, 'mah_partner_id', _('Select DRA'), compact=true, required=true, label=_('DRA')) }}
                 <button class="btn btn-primary btn-sm icon-button" type="submit" {% if not partners %}disabled{% endif %}><i data-lucide="link"></i><span>{{ _('Save DRA link') }}</span></button>
             </form>
             {% endif %}
@@ -91,117 +192,5 @@
 </section>
 {% endif %}
 
-{% if has_permission('create') or has_permission('manage_reference_data') %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Add Product') }}</h2>
-    <form class="row g-3" method="post" action="/products">
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Trade name') }}</label>
-            <input class="form-control" name="product_name" placeholder="{{ _('Trade name') }}" required>
-            <div class="form-text">{{ _('Use the full trade name from registration documents.') }}</div>
-        </div>
-        <div class="col-md-3" data-substance-picker>
-            <label class="form-label" for="add-product-active-substance">{{ _('Active substance') }}</label>
-            <div data-substance-search-container hidden>
-                <label class="visually-hidden" for="add-product-substance-search">{{ _('Search active substances') }}</label>
-                <input class="form-control mb-2" type="search" id="add-product-substance-search" data-substance-search placeholder="{{ _('Start typing the substance name') }}" autocomplete="off" aria-controls="add-product-active-substance" aria-describedby="add-product-substance-help">
-            </div>
-            <select class="form-select" id="add-product-active-substance" name="active_substance_id" data-selection-message="{{ _('Choose a substance from the filtered list or clear the search.') }}">
-                <option value="">{{ _('None') }}</option>
-                {% for substance in substances %}
-                <option value="{{ substance.id }}">{{ substance.substance_name }}</option>
-                {% endfor %}
-            </select>
-            <div class="form-text" id="add-product-substance-help">{{ _('Choose a substance from the list. Search narrows the list as you type.') }}</div>
-            <div class="form-text text-warning" data-substance-no-results role="status" hidden>{{ _('No substances match the search.') }}</div>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Dosage form') }}</label>
-            <select class="form-select" name="dosage_form_id">
-                <option value="">{{ _('None') }}</option>
-                {% for dosage_form in active_dosage_forms %}
-                <option value="{{ dosage_form.id }}">{{ dosage_form.name_ru }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Strength') }}</label>
-            <input class="form-control" name="strength" placeholder="500 mg">
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('DRA') }}</label>
-            <select class="form-select" name="mah_partner_id">
-                <option value="">{{ _('None') }}</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label" for="add-product-authorization-number">{{ _('Registration certificate number') }}</label>
-            <input class="form-control" id="add-product-authorization-number" name="authorization_number" placeholder="ЛП-000000">
-        </div>
-        <div class="col-md-5">
-            <label class="form-label">{{ _('Comment') }}</label>
-            <input class="form-control" name="comment" placeholder="{{ _('Short note for colleagues') }}">
-        </div>
-        <div class="col-md-2 d-flex align-items-end">
-            <button class="btn btn-primary w-100 icon-button" type="submit"><i data-lucide="plus"></i><span>{{ _('Add product') }}</span></button>
-        </div>
-    </form>
-</section>
-{% endif %}
-
-<section class="surface product-register">
-    <h2 class="h6 section-title">{{ _('Product List') }}</h2>
-    <div class="product-status-legend" aria-label="{{ _('Status') }}">
-        <span><i class="product-status-dot" data-status="registration_active" aria-hidden="true"></i>{{ _('registration_active') }}</span>
-        <span><i class="product-status-dot" data-status="registration_in_progress" aria-hidden="true"></i>{{ _('registration_in_progress') }}</span>
-        <span><i class="product-status-dot" data-status="archived" aria-hidden="true"></i>{{ _('archived') }}</span>
-        <span><i class="product-status-dot" data-status="ma_change" aria-hidden="true"></i>{{ _('ma_change') }}</span>
-    </div>
-    <table class="table table-hover align-middle product-register-table">
-        <colgroup><col class="product-col-dra"><col class="product-col-name"><col class="product-col-dosage"><col class="product-col-ru"><col class="product-col-actions"></colgroup>
-        <thead><tr><th>{{ _('DRA') }}</th><th>{{ _('Trade name') }}<br><span class="fw-normal">{{ _('Active substance') }}</span></th><th>{{ _('Dosage form') }}<br><span class="fw-normal">{{ _('Strength') }}</span></th><th>РУ</th><th>{{ _('Actions') }}</th></tr></thead>
-        <tbody>
-        {% for product in products %}
-        {% set registrations = product.registration_certificate_rows %}
-        <tr>
-            <td data-label="{{ _('DRA') }}">{{ product.mah_partner.partner_name if product.mah_partner else _('No DRA link') }}</td>
-            <td class="product-cell-name" data-label="{{ _('Trade name') }} / {{ _('Active substance') }}">
-                <div class="product-register-name">
-                    <span class="product-status-dot" data-status="{{ product.display_status }}" title="{{ _('Status') }}: {{ _(product.display_status) if product.display_status else _('None') }}" role="img" aria-label="{{ _('Status') }}: {{ _(product.display_status) if product.display_status else _('None') }}"></span>
-                    <div><a class="product-trade-name" href="/products/{{ product.id }}">{{ product.product_name }}</a>{{ substance_badges(product) }}</div>
-                </div>
-            </td>
-            <td data-label="{{ _('Dosage form') }} / {{ _('Strength') }}"><div>{{ dosage_form_label(product) }}</div><div class="text-secondary small">{{ product.strength or '' }}</div></td>
-            <td data-label="РУ">
-                {% if registrations %}
-                <span class="product-registration-number">{{ product.current_registration.registration_number if product.current_registration else registrations[0].registration_number }}</span>
-                {% if registrations|length > 1 %}<div class="text-secondary small">ещё {{ registrations|length - 1 }}</div>{% endif %}
-                {% else %}<span class="text-secondary">РУ не добавлено</span>{% endif %}
-            </td>
-            <td data-label="{{ _('Actions') }}">
-                <div class="product-register-actions">
-                    <a class="btn btn-outline-secondary btn-sm icon-only" href="/products/{{ product.id }}" title="{{ _('View') }}" aria-label="{{ _('View') }}"><i data-lucide="eye"></i></a>
-                    {% if has_permission('edit') or has_permission('manage_reference_data') %}
-                    <a class="btn btn-outline-primary btn-sm icon-only" href="/products/{{ product.id }}?edit=1" title="{{ _('Edit') }}" aria-label="{{ _('Edit') }}"><i data-lucide="pencil"></i></a>
-                    {% endif %}
-                    {% if has_permission('soft_delete') or has_permission('manage_reference_data') %}
-                    <form method="post" action="/products/{{ product.id }}/delete">
-                        <input type="hidden" name="expected_version" value="{{ product.version }}">
-                        <button class="btn btn-outline-danger btn-sm icon-only" type="submit" title="{{ _('Delete') }}" aria-label="{{ _('Delete') }}" data-confirm-message="{{ _('Delete product confirmation') }}"><i data-lucide="trash-2"></i></button>
-                    </form>
-                    {% endif %}
-                </div>
-            </td>
-        </tr>
-        {% else %}
-        <tr><td colspan="5" class="empty-state-cell"><div class="empty-state text-secondary"><i data-lucide="search"></i><span>{% if filters.active and total_count %}{{ _('No records match the filters.') }}{% else %}{{ _('No products yet.') }}{% endif %}</span></div></td></tr>
-        {% endfor %}
-        </tbody>
-    </table>
-    {% include "_pagination.html" %}
-</section>
-<script src="{{ url_for('static', path='substance_picker.js') }}"></script>
+</div>
 {% endblock %}

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% set page_title = _('Edit task') if task else _('Add task') %}
+{% block title %}{{ page_title }} - {{ _('PV System') }}{% endblock %}
+{% block page_guide_button %}{% endblock %}
+
+{% block content %}
+<section class="surface">
+    <header class="mb-3">
+        <h1 class="h4 mb-0">{{ page_title }}</h1>
+    </header>
+    {% if validation %}
+    <div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>
+    {% endif %}
+    <form class="row g-3" method="post" action="{{ '/tasks/' ~ task.id ~ '/edit' if task else '/tasks/new' }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+        {% if plan_filter is not none %}
+        <input type="hidden" name="plan_filter" value="{{ plan_filter }}">
+        {% endif %}
+        {% if task_origin %}
+        <input type="hidden" name="return_to" value="{{ task_origin }}">
+        {% endif %}
+        {% if task %}
+        <input type="hidden" name="expected_version" value="{{ task.version }}">
+        {% endif %}
+        <div class="col-sm-8">
+            <label class="form-label" for="task-title">{{ _('Title') }}</label>
+            <input class="form-control" id="task-title" name="title" value="{{ task.title if task else '' }}" maxlength="255" required autofocus>
+        </div>
+        <div class="col-sm-4">
+            {% if task and task.plan_event_type %}
+            {% include "_plan_deadline_fields.html" %}
+            {% else %}
+            <label class="form-label" for="task-due">{{ _('Due date') }}</label>
+            <input class="form-control" id="task-due" type="date" name="due_date" value="{{ task.due_date if task and task.due_date else '' }}"{% if plan_filter is not none %} required{% endif %}>
+            {% endif %}
+        </div>
+        <div class="col-12">
+            <label class="form-label" for="task-description">{{ _('Description') }}</label>
+            <textarea class="form-control" id="task-description" name="description" rows="3">{{ (task.description or '') if task else '' }}</textarea>
+        </div>
+        <div class="col-sm-6">
+            <label class="form-label" for="task-responsible">{{ _('Responsible') }}</label>
+            <input class="form-control" id="task-responsible" name="responsible_person" value="{{ (task.responsible_person or '') if task else '' }}" maxlength="255">
+        </div>
+        <div class="col-sm-6">
+            <label class="form-label" for="task-assignee">{{ _('Assigned') }}</label>
+            <select class="form-select" id="task-assignee" name="assigned_to_user_id">
+                <option value="">{{ _('None') }}</option>
+                {% if task and task.assigned_to_user_id and task.assigned_to_user_id not in users|map(attribute='id')|list %}
+                <option value="{{ task.assigned_to_user_id }}" selected>{{ _('Unavailable user') }}</option>
+                {% endif %}
+                {% for user in users %}
+                <option value="{{ user.id }}"{% if task and task.assigned_to_user_id == user.id %} selected{% endif %}>{{ user.full_name or user.email }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-sm-6">
+            <label class="form-label" for="task-status">{{ _('Status') }}</label>
+            <select class="form-select" id="task-status" name="status_value">
+                {% for status in status_options %}
+                <option value="{{ status }}"{% if status == (task.status if task else 'new') %} selected{% endif %}>{{ _(status) }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-sm-6">
+            <label class="form-label" for="task-priority">{{ _('Priority') }}</label>
+            <select class="form-select" id="task-priority" name="priority">
+                {% for priority in priority_options %}
+                <option value="{{ priority }}"{% if priority == (task.priority if task else 'normal') %} selected{% endif %}>{{ _(priority) }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-12">
+            <label class="form-label" for="task-comment">{{ _('Comment') }}</label>
+            <textarea class="form-control" id="task-comment" name="comment" rows="2">{{ (task.comment or '') if task else '' }}</textarea>
+        </div>
+        {% include "_task_related_fields.html" %}
+        <div class="col-12 d-flex flex-wrap gap-2">
+            <button class="btn btn-primary" type="submit">{{ _('Save') }}</button>
+            <a class="btn btn-outline-secondary" href="{{ return_url }}">{{ _('Cancel') }}</a>
+        </div>
+    </form>
+</section>
+<script src="{{ url_for('static', path='task_related.js') }}?v=20261205-archive"></script>
+{% if task and task.plan_event_type %}<script src="{{ url_for('static', path='plan_event.js') }}"></script>{% endif %}
+{% endblock %}

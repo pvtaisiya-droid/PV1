@@ -1,0 +1,56 @@
+{% set selected_kind, selected_id = related_choice|default((none, none)) %}
+{% set current_link = related_objects.get((selected_kind, selected_id)) %}
+{% macro related_option(kind, record_id, entry, selected=false) %}
+<option value="{{ record_id }}" data-type="{{ kind }}" data-version="{{ entry.version }}"{% if entry.archived %} data-dra-archived{% endif %}{% if selected %} selected{% endif %}>{{ entry.label }}{% if entry.archived %} · {{ _('archive') }}{% endif %}</option>
+{% endmacro %}
+<fieldset class="col-12" data-task-link>
+    <legend class="h6 mb-2">{{ _('Link to a record') }}</legend>
+    <input type="hidden" name="link_submitted" value="true">
+    <input type="hidden" name="related_entity_type" value="{{ selected_kind or '' }}">
+    <input type="hidden" name="expected_related_version" value="{{ current_link.version if current_link else '' }}">
+    <div class="row g-2 align-items-end">
+        <div class="col-sm-4" data-task-link-enhancement hidden>
+            <label class="form-label mb-1" for="task-link-kind">{{ _('Record type') }}</label>
+            <select class="form-select" id="task-link-kind" data-task-link-kind>
+                <option value="">{{ _('No link') }}</option>
+                {% if selected_kind and selected_kind not in related_types %}
+                <option value="{{ selected_kind }}" selected>{{ _('Current link') }}</option>
+                {% endif %}
+                {% for kind, entry in related_types.items() %}
+                <option value="{{ kind }}"{% if kind == selected_kind %} selected{% endif %}>{{ _(entry[1]) }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-sm-4" data-task-link-enhancement hidden>
+            <label class="form-label mb-1" for="task-link-search">{{ _('Find a record') }}</label>
+            <input class="form-control" id="task-link-search" type="search" placeholder="{{ _('Number or name') }}" autocomplete="off" data-task-link-search>
+        </div>
+        <div class="col-sm-4">
+            <label class="form-label mb-1" for="task-link-record">{{ _('Record') }}</label>
+            <select class="form-select" id="task-link-record" name="related_entity_id" data-version-field="expected_related_version" data-type-field="related_entity_type" data-task-link-record>
+                <option value="" data-choose-label="{{ _('Choose a record') }}">{{ _('No link') }}</option>
+                {% if selected_id and not current_link %}
+                <option value="{{ selected_id }}" data-type="{{ selected_kind or '' }}" selected>{{ _('Record unavailable') }}</option>
+                {% endif %}
+                {% for (kind, record_id), entry in related_objects.items() if not entry.archived or (current_link and current_link.archived) %}
+                {{ related_option(kind, record_id, entry, selected=(kind, record_id) == (selected_kind, selected_id)) }}
+                {% endfor %}
+            </select>
+            <template data-task-link-archived>
+                {% for (kind, record_id), entry in related_objects.items() if entry.archived and not (current_link and current_link.archived) %}
+                {{ related_option(kind, record_id, entry) }}
+                {% endfor %}
+            </template>
+            <div data-task-link-archive hidden>
+                <label class="form-check small mb-0">
+                    <input type="checkbox" class="form-check-input" aria-controls="task-link-record"{% if current_link and current_link.archived %} checked{% endif %}>
+                    {{ _('Include archived') }}
+                </label>
+            </div>
+        </div>
+    </div>
+    <div class="form-text" data-task-link-empty role="status" hidden>{{ _('No matching records.') }}</div>
+    {% if suggested_link %}
+    <div class="form-text" data-task-link-suggested>{{ _('Suggested from the open record.') }}</div>
+    {% endif %}
+</fieldset>

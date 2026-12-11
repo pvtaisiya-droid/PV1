@@ -60,6 +60,7 @@ class ActivityReport:
     period_label: str
     preliminary_note: str | None
     sections: list[ActivitySection]
+    partner_label: str | None = None
 
     @property
     def total_rows(self) -> int:
@@ -98,6 +99,9 @@ def format_date(value: date | datetime | None) -> str:
 
 
 def submission_activity_date(submission: Any) -> date | None:
+    if getattr(submission, "pbrer_id", None):
+        actual = submission.submitted_at
+        return actual.date() if isinstance(actual, datetime) else actual
     for value in (
         getattr(submission, "submitted_at", None),
         getattr(submission, "acknowledged_at", None),
@@ -183,11 +187,27 @@ def case_display_number(case: Any) -> str:
     return number
 
 
-def included_submissions(db: Session, date_from: date, date_to: date) -> list[Any]:
+def included_submissions(db: Session, date_from: date, date_to: date, partner_id: str | None = None) -> list[Any]:
     rows = []
+    from app.models import PSURReport
+    report_holders = {r.plan_id: r.holder_id for r in db.query(PSURReport).all()} if partner_id else {}
+    plans = {p.id: p for p in crud.list_psur_plans(db)} if partner_id else {}
     for submission in crud.list_submissions(db):
         if (submission.submission_status or "").lower() not in SUBMITTED_STATUSES:
             continue
+        if partner_id:
+            if submission.case_id:
+                if not submission.case or submission.case.partner_id != partner_id:
+                    continue
+            elif submission.pbrer_id:
+                plan = plans.get(submission.pbrer_id)
+                holder = report_holders.get(submission.pbrer_id)
+                if not holder and plan and plan.product:
+                    holder = plan.product.mah_partner_id
+                if holder != partner_id:
+                    continue
+            else:
+                continue
         if in_period(submission_activity_date(submission), date_from, date_to):
             rows.append(submission)
     return rows
@@ -268,13 +288,18 @@ def psur_section(db: Session, submissions: list[Any]) -> ActivitySection:
     )
     rows = []
     for submission, plan in matching:
+        filing = submission.psur_filing
+        package = filing.version.package if filing and filing.version else None
+        scope = package.manifest["scope"] if package else (filing.report.scope if filing else None)
+        registrations = "; ".join(dict.fromkeys(item["registration"] for item in scope if item["registration"])) if scope else plan_marketing_authorisations(plan)
+        names = " / ".join(dict.fromkeys(item["product_name"] for item in scope)) if scope else plan_product_label(plan)
         rows.append(
             [
                 format_date(submission_activity_date(submission)),
-                plan_product_label(plan),
-                plan_marketing_authorisations(plan),
+                names,
+                registrations,
                 f"{format_date(plan.reporting_period_start)}–{format_date(plan.reporting_period_end)}",
-                submission.submission_number or "",
+                (filing.ais_number if filing else submission.submission_number) or "",
                 submission.acknowledgement_code or "",
             ]
         )
@@ -329,11 +354,12 @@ def literature_receipt(result: Any) -> str:
     return "; ".join(dict.fromkeys(codes)) or "Не применимо"
 
 
-def literature_section(db: Session, date_from: date, date_to: date) -> ActivitySection:
+def literature_section(db: Session, date_from: date, date_to: date, partner_id: str | None = None) -> ActivitySection:
     results = [
         result
         for result in crud.list_literature_results(db)
         if in_period(literature_activity_date(result), date_from, date_to)
+        and (not partner_id or result.partner_id == partner_id)
     ]
     results.sort(key=lambda result: (literature_activity_date(result) or date.min, result.created_at, result.id))
     rows = []
@@ -365,17 +391,21 @@ def build_activity_report(
     date_to: date,
     services: Iterable[str],
     generated_on: date | None = None,
+    partner_id: str | None = None,
 ) -> ActivityReport:
     validate_period(date_from, date_to)
     selected = normalize_services(services)
     generated_on = generated_on or date.today()
+    partner = crud.get_partner(db, partner_id) if partner_id else None
+    if partner_id and not partner:
+        raise ValueError("Выбранный партнёр не найден.")
     period_label, preliminary_note = describe_period(date_from, date_to, generated_on)
-    submissions = included_submissions(db, date_from, date_to) if {"icsr", "psur"} & set(selected) else []
+    submissions = included_submissions(db, date_from, date_to, partner_id) if {"icsr", "psur"} & set(selected) else []
 
     section_builders = {
         "icsr": lambda: icsr_section(submissions),
         "psur": lambda: psur_section(db, submissions),
-        "literature": lambda: literature_section(db, date_from, date_to),
+        "literature": lambda: literature_section(db, date_from, date_to, partner_id),
     }
     sections = [section_builders[code]() for code in selected]
     return ActivityReport(
@@ -386,13 +416,14 @@ def build_activity_report(
         period_label=period_label,
         preliminary_note=preliminary_note,
         sections=sections,
+        partner_label=partner.partner_name if partner else None,
     )
 
 
 def build_activity_report_xlsx(report: ActivityReport) -> bytes:
     rows: list[WorkbookRow] = [
         WorkbookRow(["Отчёт для бухгалтерии: оказанные услуги"], style=1, height=32, merge_to_column=6),
-        WorkbookRow([report.period_label], style=2, height=24, merge_to_column=6),
+        WorkbookRow([report.period_label + " · " + (report.partner_label or "Все партнёры")], style=2, height=24, merge_to_column=6),
         WorkbookRow(
             [
                 f"Сформировано: {format_date(report.generated_on)} · "

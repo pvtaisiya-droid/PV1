@@ -1,0 +1,185 @@
+{% from "_dra_select.html" import dra_label with context %}
+{% from "_safety_reference.html" import scope_label, file_links with context %}
+{% from "_registration_replacement.html" import replacement_reference with context %}
+{% macro attachment_row(row) %}
+<li>
+    <div><strong>{{ _(row.document_title or row.file_name) }}</strong>
+        {% if row.document_version %}<span class="text-secondary"> · {{ _('Version') }} {{ row.document_version }}</span>{% endif %}
+        {% if row.document_date %}<span class="text-secondary"> · {{ row.document_date.strftime('%d.%m.%Y') }}</span>{% endif %}
+        {% if row.status %}<span class="text-secondary"> · {{ _(row.status) }}</span>{% endif %}
+    </div>
+    {% if row.storage_path %}<a href="/documents/{{ row.id }}/download">{{ row.file_name }}</a>
+    {% elif row.file_url %}<a href="/documents/{{ row.id }}/view">{{ _('View') }}</a>{% endif %}
+</li>
+{% endmacro %}
+
+<nav class="product-card-navigation" aria-label="Разделы карточки">
+    <a href="#product-main">Препарат</a>
+    <a href="#product-partners">Партнёры</a>
+    <a href="#product-agreements">Договоры и ДС</a>
+    <a href="#product-contacts">Контакты</a>
+    <a href="#product-documents">Документы и разделы</a>
+    <a href="#product-technical">Техническая информация</a>
+    {% if card_partner %}<a class="ms-lg-auto" href="/psmf?tab=partner&amp;partner_id={{ card_partner.id|urlencode }}&amp;preview=true">МФСФ партнёра <span aria-hidden="true">↗</span></a>
+    {% else %}<a class="ms-lg-auto" href="/psmf">МФСФ <span aria-hidden="true">↗</span></a>{% endif %}
+</nav>
+
+<section class="surface product-card-main" id="product-main" tabindex="-1" aria-label="Основные сведения о препарате">
+    <dl class="product-card-facts">
+        <div><dt>Действующее вещество</dt><dd>{{ substance_badges(product) }}</dd></div>
+        <div><dt>Лекарственная форма</dt><dd>{{ dosage_form_label(product) or '—' }}</dd></div>
+        <div><dt>Дозировка</dt><dd>{{ product.strength or '—' }}</dd></div>
+        <div><dt title="{{ _('International registration date (IBD)') }}">МДР</dt><dd>{{ product.international_registration_date.strftime('%d.%m.%Y') if product.international_registration_date else '—' }}</dd></div>
+        <div><dt>{{ _('Status') }}</dt><dd>{{ _(product.display_status)|capitalize if product.display_status else '—' }}</dd></div>
+    </dl>
+    {% if product.product_name_en or product.foreign_trade_names %}
+    <details class="product-other-names">
+        <summary>Другие торговые наименования</summary>
+        <dl class="product-card-facts mt-2">
+            {% if product.product_name_en %}<div><dt>Английское ТН</dt><dd>{{ product.product_name_en }}</dd></div>{% endif %}
+            {% for row in product.foreign_trade_names %}<div><dt>{{ row.country }}</dt><dd>{{ row.name }}</dd></div>{% endfor %}
+        </dl>
+    </details>
+    {% endif %}
+</section>
+
+<div class="product-card-relations">
+    <section class="surface" id="product-partners" tabindex="-1" aria-labelledby="product-partners-title">
+        <h2 class="h6 mb-2" id="product-partners-title">Партнёры</h2>
+        <ul class="product-card-list">
+            {% for partner in card_partners.values() %}
+            <li><a href="/partners/{{ partner.id }}">{{ dra_label(partner) }}</a>
+                {% if partner.id == product.mah_partner_id %}<span class="text-secondary"> · ДРУ</span>{% endif %}
+            </li>
+            {% else %}<li class="text-secondary">Партнёр не указан</li>{% endfor %}
+        </ul>
+    </section>
+    <section class="surface" id="product-agreements" tabindex="-1" aria-labelledby="product-agreements-title">
+        <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-1">
+            <h2 class="h6 mb-2" id="product-agreements-title">Договоры и ДС</h2>
+            {% if can_edit %}<a class="small" href="/products/{{ product.id }}?edit=1#product-contracts-{{ product.id }}">Привязать</a>{% endif %}
+        </div>
+        <ul class="product-card-list">
+            {% for row in card_contracts %}
+            <li>
+                <a href="/contracts?partner_id={{ row.partner_id|urlencode }}&amp;search={{ row.contract_number|urlencode }}">{{ row.contract_number }} · {{ _(row.contract_type) }}</a>
+                <span class="d-block text-secondary">{% if row.partner %}{{ row.partner.partner_name }} · {% endif %}{% if row.valid_until %}до {{ row.valid_until.strftime('%d.%m.%Y') }}{% else %}{{ _('No end date') }}{% endif %}</span>
+            </li>
+            {% else %}<li class="text-secondary">Договоры и ДС не привязаны</li>{% endfor %}
+        </ul>
+    </section>
+    <section class="surface" id="product-contacts" tabindex="-1" aria-labelledby="product-contacts-title">
+        <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-1">
+            <h2 class="h6 mb-2" id="product-contacts-title">Контактные лица</h2>
+            {% if card_partner %}<a class="small" href="/contract-contacts?partner_id={{ card_partner.id|urlencode }}">Контакты партнёра</a>{% endif %}
+        </div>
+        <ul class="product-card-list">
+            {% for row in card_contacts %}
+            <li>
+                <a href="/contract-contacts/{{ row.id }}">{{ row.full_name }}</a>
+                {% if row.is_primary %}<span class="text-secondary"> · Основной контакт</span>{% endif %}
+                {% if card_partners|length > 1 or row.position %}<span class="d-block text-secondary">{{ ([row.position, row.partner.partner_name if card_partners|length > 1 else '']|select)|join(' · ') }}</span>{% endif %}
+                {% if row.email or row.work_phone or row.mobile_phone %}<span class="d-block">{{ [row.email, row.work_phone or row.mobile_phone]|select|join(' · ') }}</span>{% endif %}
+            </li>
+            {% else %}<li class="text-secondary">Действующие контакты не указаны</li>{% endfor %}
+        </ul>
+    </section>
+</div>
+
+<section class="surface product-card-documents" id="product-documents" tabindex="-1" aria-labelledby="product-documents-title">
+    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-1">
+        <h2 class="h6 mb-2" id="product-documents-title">Документы и разделы</h2>
+        <a class="small" href="/documents?product_id={{ product.id|urlencode }}">Реестр документов препарата</a>
+    </div>
+    <div class="nav nav-tabs case-section-tabs" role="tablist" aria-label="Группы документов и разделов">
+        {% for key, label, count in card_groups %}
+        <button class="nav-link{{ ' active' if loop.first else '' }}" id="product-group-{{ key }}-tab" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#product-group-{{ key }}" aria-controls="product-group-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}">
+            {{ label }}{% if count %}<span class="ms-1 small text-secondary">{{ count }}</span>{% endif %}
+        </button>
+        {% endfor %}
+    </div>
+    <div class="tab-content product-document-scroll" tabindex="0" role="region" aria-label="Сведения выбранной группы">
+        {% for key, label, count in card_groups %}
+        <div class="tab-pane{{ ' active show' if loop.first else '' }}" id="product-group-{{ key }}" role="tabpanel" aria-labelledby="product-group-{{ key }}-tab">
+            {% if key == 'ru' %}
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <a class="small" href="/registration-certificates?product_id={{ product.id|urlencode }}">Реестр РУ</a>
+                {% if can_edit and product.display_status != 'registration_in_progress' %}
+                <a class="btn btn-outline-primary btn-sm icon-button" href="{{ registration_form_url }}"><i data-lucide="plus"></i><span>{{ _('Add registration certificate') }}</span></a>
+                {% endif %}
+            </div>
+            <ul class="product-card-list">
+                {% for row in registration_rows %}
+                <li id="registration-{{ row.id }}">
+                    <a href="/registration-certificates?product_id={{ product.id|urlencode }}&amp;open_certificate={{ row.id|urlencode }}">{{ row.registration_number }}</a>
+                    <span class="text-secondary"> · {{ _(row.status) }}</span>
+                    {% if row.country_code %}<span class="text-secondary"> · {{ row.country_code }}</span>{% endif %}
+                    {% if row.registration_date %}<span class="text-secondary"> · от {{ row.registration_date.strftime('%d.%m.%Y') }}</span>{% endif %}
+                    {% if row.valid_until %}<span class="text-secondary"> · до {{ row.valid_until.strftime('%d.%m.%Y') }}</span>{% endif %}
+                    {% if can_edit %}<a class="ms-2 small" href="/products/{{ product.id }}?edit=1&amp;edit_registration={{ row.id }}#registration-{{ row.id }}">{{ _('Edit') }}</a>{% endif %}
+                    {{ replacement_reference(row) }}
+                </li>
+                {% else %}{% if product.authorization_number %}<li>{{ product.authorization_number }}{% if product.authorization_country_code %} · {{ product.authorization_country_code }}{% endif %}</li>{% endif %}{% endfor %}
+            </ul>
+            {% elif key in ['smpc', 'leaflet', 'instruction', 'other'] %}
+            <a class="small" href="/safety-reference?product_id={{ product.id|urlencode }}{% if key != 'other' %}&amp;kind={{ key }}{% endif %}">Реестр информации по безопасности</a>
+            <ul class="product-card-list">
+                {% for reference in card_references.get(key, []) %}
+                <li>
+                    <a href="/safety-reference?product_id={{ product.id|urlencode }}&amp;open_document={{ reference.id|urlencode }}">{{ reference.title }}</a>
+                    <span class="text-secondary"> · {{ scope_label(reference) }}</span>
+                    {% if reference.revisions %}
+                    {% for revision in reference.revisions %}
+                    <span class="d-block text-secondary">{{ revision.label }} <span class="ms-2">{{ file_links(revision) }}</span></span>
+                    {% endfor %}
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% elif key == 'icsr' %}
+            <a class="small" href="/cases?product_id={{ product.id|urlencode }}">Список ИСНР по препарату</a>
+            <ul class="product-card-list">
+                {% for row in card_cases %}<li><a href="/cases/{{ row.id }}">{{ row.case_number }}</a></li>{% endfor %}
+            </ul>
+            {% elif key == 'rmp' %}
+            <a class="small" href="/rmp{% if card_partner %}?holder={{ card_partner.id|urlencode }}&amp;q={{ product.product_name|urlencode }}{% endif %}">Реестр ПУР</a>
+            {% if product.rmp_not_previously_developed %}<p class="small mb-1">{{ _('RMP') }} · {{ _('Previously not developed') }}</p>{% endif %}
+            <ul class="product-card-list">
+                {% for name, url, inn, files in card_rmps %}
+                <li><a href="{{ url }}">{{ name }}</a> · {{ inn }}
+                    {% for file_name, file_url in files %}<a class="d-block small" href="{{ file_url }}">{{ file_name }}</a>{% endfor %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% elif key == 'psur' %}
+            <a class="small" href="/psur?search={{ product.product_name|urlencode }}{% if card_partner %}&amp;holder={{ card_partner.id|urlencode }}{% endif %}">План ПООБ</a>
+            {% if product.psur_not_previously_developed %}<p class="small mb-1">{{ _('PSUR/PBRER Local') }} · {{ _('Previously not developed') }}</p>{% endif %}
+            <ul class="product-card-list">
+                {% for name, url, end, files in card_plans %}
+                <li><a href="{{ url }}">{{ name }}</a>{% if end %} · {{ end.strftime('%d.%m.%Y') }}{% endif %}
+                    {% for file_name, file_url in files %}<a class="d-block small" href="{{ file_url }}">{{ file_name }}</a>{% endfor %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            {% if card_documents.get(key) %}
+            <ul class="product-card-list">{% for row in card_documents[key] %}{{ attachment_row(row) }}{% endfor %}</ul>
+            {% elif not count and not (key == 'ru' and product.authorization_number) and not (key == 'rmp' and product.rmp_not_previously_developed) and not (key == 'psur' and product.psur_not_previously_developed) %}
+            <p class="small text-secondary mb-0">Связанных записей пока нет.</p>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+</section>
+
+<footer class="surface product-card-technical" id="product-technical" tabindex="-1" aria-labelledby="product-technical-title">
+    <h2 class="h6 mb-1" id="product-technical-title">Техническая информация</h2>
+    <div class="small">
+        <span>{{ product.product_code }}</span>
+        {% if card_updated %}<span> · Обновлено <time datetime="{{ card_updated.isoformat() }}">{{ card_updated.strftime('%d.%m.%Y %H:%M') }}</time></span>{% endif %}
+    </div>
+    <div class="small mt-1">
+        {% if card_missing %}Не заполнено · {{ card_missing|join(', ') }}{% else %}Основные сведения заполнены.{% endif %}
+        {% if product.comment %}<p class="mb-0 mt-1">{{ _('Comment') }} · {{ product.comment }}</p>{% endif %}
+    </div>
+</footer>

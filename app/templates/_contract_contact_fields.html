@@ -1,3 +1,4 @@
+{% from "_dra_select.html" import partner_picker with context %}
 {% macro full_name(contact) -%}
 {{ contact.full_name }}
 {%- endmacro %}
@@ -34,13 +35,7 @@
     <div class="fw-semibold small text-uppercase text-secondary">{{ _('Basic information') }}</div>
 </div>
 <div class="col-md-3">
-    <label class="form-label">{{ _('Partner') }}</label>
-    <select class="form-select{{ select_size }}" name="partner_id" {% if prefix == 'add' %}data-partner-select{% endif %} data-version-field="expected_partner_version">
-        <option value="" {% if not (contact and contact.partner_id) and not selected_partner_id %}selected{% endif %}>Без партнёра</option>
-        {% for partner in partners %}
-        <option data-version="{{ partner.version }}" value="{{ partner.id }}" {% if (contact and contact.partner_id == partner.id) or (not contact and selected_partner_id == partner.id) %}selected{% endif %}>{{ partner.partner_name }}</option>
-        {% endfor %}
-    </select>
+    {{ partner_picker(partners, 'contact-partner-' ~ prefix ~ ('-' ~ contact.id if contact and prefix != 'add' else ''), 'partner_id', _('Partner'), 'Без партнёра', contact.partner_id if contact else selected_partner_id, compact=small, attrs=({'data-partner-select': '', 'data-version-field': 'expected_partner_version'} if prefix == 'add' else {'data-version-field': 'expected_partner_version'})) }}
 </div>
 <div class="col-md-9">
     <label class="form-label">Имя / ФИО, как сообщено</label>
@@ -91,7 +86,7 @@
 <div class="col-md-3">
     <label class="form-label">{{ _('Email') }}</label>
     <input class="form-control{{ control_size }}" type="email" name="email" value="{{ contact.email if contact and contact.email else '' }}" placeholder="name@example.com">
-    <div class="form-text">{{ _('Use format name@example.com.') }}</div>
+    <div class="form-text" data-help-hint>{{ _('Use format name@example.com.') }}</div>
 </div>
 <div class="col-md-3">
     <label class="form-label">{{ _('Mobile phone') }}</label>

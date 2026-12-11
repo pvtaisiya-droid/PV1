@@ -138,7 +138,6 @@ def contract_quality(contract: Any, tariffs: list[Any] | None = None) -> dict[st
             ("не выбран партнер", getattr(contract, "partner_id", None)),
             ("не указан номер договора", getattr(contract, "contract_number", None)),
             ("не указана дата договора", getattr(contract, "contract_date", None)),
-            ("не указан срок действия", getattr(contract, "valid_until", None)),
             ("не привязан препарат", getattr(contract, "linked_products", [])),
             ("нет структурированного перечня услуг", _visible(tariffs)),
         ]

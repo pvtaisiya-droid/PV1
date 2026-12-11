@@ -11,14 +11,19 @@ from sqlalchemy.orm import Session
 from app import crud, schemas
 from app.auth import require_any_permission, require_permission
 from app.database import get_db
+from app.literature_sources import list_sources
 from app.pagination import paginate_items
 from app.psmf import list_psmf_components
 from app.routers.placeholders import store_document_file
+from app.routers.monitoring_workspace import assign_strategy, result_tabs, tabs
+from app.routers.literature_weekly import router as weekly_router, weekly_page
 from app.templating import templates
 from app.ui_helpers import active_filters, contains_search, in_date_range, redirect_with_message
+from app.workflow_models import MonitoringLogContext
 
 
 router = APIRouter()
+router.include_router(weekly_router)
 
 PLAN_FREQUENCY_OPTIONS = ["weekly", "monthly", "quarterly", "on_demand"]
 PLAN_STATUS_OPTIONS = ["active", "paused", "archived"]
@@ -82,6 +87,7 @@ def literature_reference_context(db: Session) -> dict:
         "substances": crud.list_substances(db),
         "users": crud.list_users(db),
         "plans_all": crud.list_literature_plans(db),
+        "catalogue_sources": list_sources(db),
         "logs_all": crud.list_literature_search_logs(db),
         "psur_plans": crud.list_psur_plans(db),
         "psmf_components": list_psmf_components(db),
@@ -176,6 +182,8 @@ def filter_literature_results(
     result_type: str | None = None,
     processing_status: str | None = None,
     pv_decision: str | None = None,
+    section: str = "",
+    log_id: str = "",
 ):
     return [
         result
@@ -204,13 +212,16 @@ def filter_literature_results(
         and (not result_type or result.result_type == result_type)
         and (not processing_status or result.processing_status == processing_status)
         and (not pv_decision or result.pv_decision == pv_decision)
+        and (not log_id or log_id == result.search_log_id)
+        and (section not in {"psur", "safety"} or
+             (section == "psur") == bool(result.linked_psur_plan_id or result.pv_decision == "add_to_psur"))
     ]
 
 
 @router.get("/literature-monitoring", response_class=HTMLResponse)
 def literature_monitoring_page(
     request: Request,
-    tab: str = "plan",
+    tab: str | None = None,
     search: str | None = None,
     partner_id: str | None = None,
     product_id: str | None = None,
@@ -223,10 +234,26 @@ def literature_monitoring_page(
     result_type: str | None = None,
     processing_status: str | None = None,
     pv_decision: str | None = None,
+    section: str = "",
+    log_id: str = "",
+    week: date | None = None,
+    view: str = "sources",
+    group: str = "partner",
+    journal_partner: str = "",
+    notice: str = "",
+    saved: str = "",
     page: int = 1,
     per_page: int | None = None,
     db: Session = Depends(get_db),
 ):
+    if tab == "weekly" or (
+        tab is None and (week is not None or not any(
+            key in request.query_params for key in (
+                "search", "partner_id", "product_id", "status_filter", "responsible_user_id", "page", "per_page",
+            )
+        ))
+    ):
+        return weekly_page(request, db, week, view, group, journal_partner, notice, saved)
     if tab not in {"plan", "log", "results"}:
         tab = "plan"
 
@@ -262,7 +289,10 @@ def literature_monitoring_page(
         result_type=result_type if tab == "results" else None,
         processing_status=processing_status if tab == "results" else None,
         pv_decision=pv_decision if tab == "results" else None,
+        section=section if tab == "results" else "",
+        log_id=log_id if tab == "results" else "",
     )
+    plans.sort(key=lambda plan: (plan.partner.partner_name.casefold() if plan.partner else "", plan.partner_id))
 
     active_items = {"plan": plans, "log": logs, "results": results}[tab]
     page_items, pagination = paginate_items(active_items, page, per_page)
@@ -308,6 +338,10 @@ def literature_monitoring_page(
             "request": request,
             "active_page": "literature_monitoring",
             "tab": tab,
+            "section": section,
+            "log_id": log_id,
+            "workspace_tabs": tabs(request, tab),
+            "result_tabs": result_tabs(section),
             "plans": plans,
             "logs": logs,
             "results": results,
@@ -333,7 +367,8 @@ def create_literature_plan_form(
     product_ids: list[str] | None = Form(None),
     active_substance_id: str | None = Form(None),
     monitoring_sources: str = Form(...),
-    frequency: str = Form("monthly"),
+    frequency: str = Form("weekly"),
+    separate_forms: bool = Form(False),
     search_strategy: str | None = Form(None),
     keywords: str | None = Form(None),
     territory: str | None = Form(None),
@@ -357,6 +392,7 @@ def create_literature_plan_form(
                 product_ids=selected_ids(product_ids),
                 active_substance_id=active_substance_id or None,
                 monitoring_sources=monitoring_sources,
+                separate_forms=separate_forms,
                 frequency=frequency,
                 search_strategy=search_strategy,
                 keywords=keywords,
@@ -390,7 +426,8 @@ def update_literature_plan_form(
     product_ids: list[str] | None = Form(None),
     active_substance_id: str | None = Form(None),
     monitoring_sources: str = Form(...),
-    frequency: str = Form("monthly"),
+    frequency: str | None = Form(None),
+    separate_forms: bool | None = Form(None),
     search_strategy: str | None = Form(None),
     keywords: str | None = Form(None),
     territory: str | None = Form(None),
@@ -420,7 +457,8 @@ def update_literature_plan_form(
                 product_ids=selected_ids(product_ids),
                 active_substance_id=active_substance_id or None,
                 monitoring_sources=monitoring_sources,
-                frequency=frequency,
+                separate_forms=plan.separate_forms if separate_forms is None else separate_forms,
+                frequency=frequency or plan.frequency,
                 search_strategy=search_strategy,
                 keywords=keywords,
                 territory=territory,
@@ -516,6 +554,7 @@ def create_literature_log_form(
             ),
             created_by_user_id=current_user_id(request),
         )
+        assign_strategy(db, request, log)
     except (IntegrityError, ValueError) as exc:
         db.rollback()
         return redirect_with_message(
@@ -524,7 +563,7 @@ def create_literature_log_form(
         )
     message = "Search log record saved."
     if log.result != "nothing_found":
-        message = "Search log record saved. Add a publication in Results."
+        message = "Search log record saved. Add a publication in Monitoring materials."
     return redirect_with_message(
         f"/literature-monitoring?tab=log#log-{log.id}",
         message=message,
@@ -561,6 +600,11 @@ def update_literature_log_form(
     search_log = crud.get_literature_search_log(db, log_id)
     if not search_log:
         return redirect_with_message("/literature-monitoring?tab=log", error="Log record not found.")
+    context = db.query(MonitoringLogContext).filter_by(search_log_id=search_log.id, is_deleted=False).first()
+    if context and context.strategy and (plan_id != context.strategy.plan_id or
+                                       search_date < context.strategy.effective_date.isoformat()):
+        return redirect_with_message(f"/literature-monitoring/journal/{log_id}",
+                                     validation="Обновите привязку версии стратегии перед изменением плана или даты.")
     try:
         crud.update_literature_search_log(
             db,
@@ -994,6 +1038,8 @@ def api_export_literature_results(
     result_type: str | None = None,
     processing_status: str | None = None,
     pv_decision: str | None = None,
+    section: str = "",
+    log_id: str = "",
     db: Session = Depends(get_db),
 ):
     results = filter_literature_results(
@@ -1006,6 +1052,8 @@ def api_export_literature_results(
         result_type=result_type,
         processing_status=processing_status,
         pv_decision=pv_decision,
+        section=section,
+        log_id=log_id,
     )
     return Response(
         crud.export_literature_results_csv(results),

@@ -142,14 +142,19 @@ def prepare_manual(data):
 
 
 def provenance(reaction):
+    from app.meddra import CODING_FIELDS, DICTIONARY_ORIGIN
     source = json.loads(reaction.source_facts_json or "null")
     reviewed = json.loads(reaction.reviewed_fields_json or "[]")
+    origins = json.loads(reaction.current_sources_json or "{}")
+    dictionary_fields = {field for field in CODING_FIELDS if origins.get(field, {}).get("origin") == DICTIONARY_ORIGIN}
     warnings = list((source or {}).get("warnings", []))
     if reaction.reported_seriousness is False and any(getattr(reaction,k) is True for k in CRITERIA):
         warnings.append("Текущая общая оценка противоречит критериям; требуется проверка.")
     states = {}
     for field in [*CRITERIA, "is_serious", "reported_seriousness", "meddra_llt_code", "meddra_pt_code", "meddra_version", "outcome"]:
-        if field in reviewed:
+        if field in dictionary_fields:
+            states[field] = "выбрано из справочника MedDRA"
+        elif field in reviewed:
             states[field] = "ручной ввод / оценка; словарь не проверен"
         elif source:
             fact_value = source.get("criteria", {}).get(field) or source.get(field, {})
@@ -163,5 +168,6 @@ def provenance(reaction):
             states[field] = "не указано при создании"
         else:
             states[field] = "историческое значение; происхождение не проверено"
+    dictionary_validation = "verified" if len(dictionary_fields) == len(CODING_FIELDS) else "not_performed"
     return dict(profile=reaction.interpretation_profile or "legacy_unverified", source=source, field_statuses=states,
-        manually_reviewed_fields=reviewed, current_field_sources=json.loads(reaction.current_sources_json or '{}'), dictionary_validation="not_performed", warnings=warnings)
+        manually_reviewed_fields=reviewed, current_field_sources=origins, dictionary_validation=dictionary_validation, warnings=warnings)

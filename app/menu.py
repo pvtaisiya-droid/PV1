@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 from jinja2 import pass_context
 
+from app.journal_navigation import JOURNALS
+
 
 MENU_GROUPS = [
     {
@@ -17,6 +19,7 @@ MENU_GROUPS = [
         "key": "partners_agreements",
         "label": "Partners and Agreements",
         "icon": "handshake",
+        "related_pages": ["contract_imports"],
         "children": [
             {
                 "label": "Partners",
@@ -37,13 +40,6 @@ MENU_GROUPS = [
                 "icon": "file-signature",
                 "page": "contracts",
                 "href": "/contracts",
-                "permissions": ["view", "manage_reference_data"],
-            },
-            {
-                "label": "Import agreements",
-                "icon": "file-up",
-                "page": "contract_imports",
-                "href": "/contract-imports",
                 "permissions": ["view", "manage_reference_data"],
             },
             {
@@ -68,6 +64,13 @@ MENU_GROUPS = [
                 "permissions": ["view", "manage_reference_data"],
             },
             {
+                "label": "New Registration Certificate",
+                "icon": "file-plus-2",
+                "page": "product_registration_new",
+                "href": "/products/registrations/new",
+                "permissions": ["edit", "manage_reference_data"],
+            },
+            {
                 "label": "Substances",
                 "icon": "flask-conical",
                 "page": "substances",
@@ -85,7 +88,7 @@ MENU_GROUPS = [
     },
     {
         "key": "safety_workflow",
-        "label": "Safety Messages",
+        "label": "All messages",
         "icon": "shield-check",
         "children": [
             {
@@ -100,6 +103,27 @@ MENU_GROUPS = [
                 "icon": "folder-open",
                 "page": "cases",
                 "href": "/cases",
+                "permissions": ["view"],
+            },
+            {
+                "label": "Quality complaints",
+                "icon": "package-search",
+                "page": "quality_complaints",
+                "href": "/quality-complaints",
+                "permissions": ["view"],
+            },
+            {
+                "label": "Medical information requests",
+                "icon": "message-circle-question",
+                "page": "medical_requests",
+                "href": "/medical-requests",
+                "permissions": ["view"],
+            },
+            {
+                "label": "Other messages",
+                "icon": "messages-square",
+                "page": "other_messages",
+                "href": "/other-messages",
                 "permissions": ["view"],
             },
             {
@@ -123,13 +147,8 @@ MENU_GROUPS = [
         "label": "Journals",
         "icon": "book-open",
         "children": [
-            {
-                "label": "Incoming message journal",
-                "icon": "list",
-                "page": "message_journal",
-                "href": "/message-journal",
-                "permissions": ["view"],
-            },
+            {"label": label, "icon": icon, "page": page, "href": href, "permissions": ["view"]}
+            for _, label, icon, href, page in JOURNALS
         ],
     },
     {
@@ -188,6 +207,7 @@ MENU_GROUPS = [
         "label": "Document Register",
         "icon": "files",
         "page": "documents",
+        "related_pages": ["safety_reference", "registration_certificates"],
         "href": "/documents",
         "permissions": ["view"],
     },
@@ -220,21 +240,6 @@ MENU_GROUPS = [
                 "hash_only": True,
             },
             {
-                "label": "Settings",
-                "icon": "settings",
-                "page": "settings",
-                "href": "/settings",
-                "permissions": ["manage_system_settings"],
-            },
-            {
-                "label": "Dictionaries",
-                "icon": "book-marked",
-                "page": "settings",
-                "href": "/settings#dictionaries",
-                "permissions": ["manage_system_settings"],
-                "hash_only": True,
-            },
-            {
                 "label": "Audit Log",
                 "icon": "history",
                 "page": "audit_log",
@@ -258,7 +263,7 @@ def _item_active(item: dict, active_page: str) -> bool:
 
 
 def _active_pages(group: dict) -> set[str]:
-    pages = set()
+    pages = set(group.get("related_pages", ()))
     if group.get("page"):
         pages.add(group["page"])
     for child in group.get("children", []):

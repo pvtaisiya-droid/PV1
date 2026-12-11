@@ -26,7 +26,9 @@ from app.ui_helpers import active_filters, redirect_with_message
 from app.e2b_i18n import E2BDisplay
 from app.i18n import translate
 from app.unit_of_work import atomic_write
+from app.message_journal import JournalFilters
 from app.duplicates import DuplicateMessageError, DuplicateContactError
+from app.routers.message_intake import form_data, message_duplicate_review
 from app import identity_review, models
 
 
@@ -109,12 +111,15 @@ def safety_reports_page(
             "validation": request.query_params.get("validation"),
             "input_snapshot": snapshot_token(db, ONBOARDING_INPUTS),
             "active_page": "safety_reports",
+            "journal_export_url": JournalFilters(search=search or "", status_filter=status_filter or "",
+                partner_id=partner_id or "", product_id=product_id or "", date_from=date_from, date_to=date_to).export_url(),
         },
     )
 
 
 @router.post("/safety-reports", dependencies=[Depends(require_permission("create"))])
 def create_safety_report_form(
+    request: Request,
     source_type: str | None = Form("email"),
     message_direction: ResolvedMessageDirection = Form(...),
     partner_id: str | None = Form(None),
@@ -124,6 +129,8 @@ def create_safety_report_form(
     reporter_country_code: str | None = Form(None),
     raw_subject: str | None = Form(None),
     raw_text: str | None = Form(None),
+    allow_duplicate_message: bool = Form(False),
+    form=Depends(form_data),
     db: Session = Depends(get_db),
 ):
     try:
@@ -139,8 +146,12 @@ def create_safety_report_form(
                 reporter_country_code=reporter_country_code,
                 raw_subject=raw_subject,
                 raw_text=raw_text,
+                allow_duplicate_message=allow_duplicate_message,
             ),
         )
+    except DuplicateMessageError as exc:
+        db.rollback()
+        return message_duplicate_review(request, form, exc, back_url="/safety-reports/new")
     except ValueError as exc:
         return redirect_with_message("/safety-reports", validation=str(exc))
     return redirect_with_message("/safety-reports", message="Safety report saved.")
@@ -675,10 +686,12 @@ def api_list_safety_reports(page: int = 1, per_page: int | None = None, db: Sess
 def api_create_safety_report(payload: schemas.SafetyReportCreate, db: Session = Depends(get_db)):
     try:
         return crud.create_safety_report(db, payload)
-    except (DuplicateContactError, DuplicateMessageError) as exc:
+    except DuplicateMessageError as exc:
         db.rollback()
-        key = "contact" if isinstance(exc, DuplicateContactError) else "report"
-        raise HTTPException(409, detail={"message": str(exc), "candidates": [item[key].id for item in exc.candidates]}) from exc
+        raise HTTPException(409, detail={"message": str(exc), "candidates": [item.id for item in exc.candidates]}) from exc
+    except DuplicateContactError as exc:
+        db.rollback()
+        raise HTTPException(409, detail={"message": str(exc), "candidates": [item["contact"].id for item in exc.candidates]}) from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, detail=str(exc)) from exc

@@ -1,0 +1,129 @@
+{% extends "rmp_base.html" %}
+{% from "_rmp_fields.html" import field, area, select, hidden, button, version_fields, file_link, badge with context %}
+{% block rmp_heading %}
+<a href="/rmp?section={{ 'plan' if tab in ['plan', 'new_version'] and task else 'register' }}" class="rmp-back">← {{ _('План обновлений' if tab in ['plan', 'new_version'] and task else 'Реестр ПУР') }}</a>
+<header class="rmp-heading">
+    <div><h1>{{ card.inn }}</h1><p class="rmp-muted mb-0">{{ card.holder_name }}</p></div>
+    {% if can_edit %}
+    <div class="rmp-line">
+        <a class="btn btn-outline-primary btn-sm" href="{{ card_url(card, version, 'plan') }}">{{ _('Запланировать обновление') }}</a>
+        <a class="btn btn-primary btn-sm" href="{{ card_url(card, version, 'new_version') }}">{{ _('Новая версия') }}</a>
+    </div>
+    {% endif %}
+</header>
+<div class="rmp-panel rmp-card-versions">
+    <div>
+        <strong>{{ _('Действующие версии по странам') }}</strong>
+        <div class="rmp-line">
+        {% for country, item in active.items() %}
+        <a href="{{ card_url(card, item) }}" class="rmp-status" data-state="accepted">{{ _(rmp.COUNTRIES[country]) }} · {{ item.number }}</a>
+        {% else %}<span class="rmp-muted">{{ _('Принятых версий пока нет.') }}</span>{% endfor %}
+        </div>
+    </div>
+    <div class="rmp-version-picker">
+        {% set stage = rmp.status(version) %}
+        <form method="get" action="/rmp/{{ card.id }}" class="rmp-line">
+            <input type="hidden" name="tab" value="{{ tab if tab in tabs else 'overview' }}">
+            {% if tab == 'preparation' %}<input type="hidden" name="prep" value="{{ prep }}">{% endif %}
+            {{ select('Версия', 'version', version_choices, version.id) }}
+            <button type="submit" class="btn btn-outline-primary btn-sm">{{ _('Открыть') }}</button>
+        </form>
+        {{ badge(rmp.STATUSES[stage], stage) }}
+    </div>
+</div>
+<nav class="rmp-tabs" aria-label="{{ _('Карточка ПУР') }}">
+    {% for key, name in tabs.items() %}
+    <a href="{{ card_url(card, version, key) }}" {% if tab == key %}aria-current="page"{% endif %}>{{ _(name) }}</a>
+    {% endfor %}
+</nav>
+{% endblock %}
+{% block rmp_body %}
+{% if tab == 'overview' %}
+<div class="rmp-columns">
+    <section class="rmp-panel">
+        <h2>{{ _('Сведения версии') }} {{ version.number }}</h2>
+        <dl class="rmp-facts">
+            <dt>{{ _('Основание') }}</dt><dd>{{ version.reason }}</dd>
+            <dt>{{ _('Ответственный') }}</dt><dd>{{ version.owner.name }}</dd>
+            <dt>{{ _('Государства') }}</dt><dd>{% for country in version.markets %}{{ _(rmp.COUNTRIES[country]) }}{{ ', ' if not loop.last }}{% endfor %}</dd>
+            <dt>{{ _('Дата создания') }}</dt><dd>{{ rmp_date(version.created) }}</dd>
+            <dt>{{ _('Дата окончания сбора данных') }}</dt><dd>{{ rmp_date(version.cutoff) }}</dd>
+            <dt>{{ _('Дата подписания') }}</dt><dd>{{ rmp_date(version.signed) }}</dd>
+            <dt>{{ _('Плановый срок') }}</dt><dd>{{ rmp_date(version.due) }}</dd>
+            <dt>{{ _('Редакция файлов') }}</dt><dd>{{ version.revision }}</dd>
+        </dl>
+    </section>
+    <section class="rmp-panel">
+        <h2>{{ _('Состав препаратов') }}</h2>
+        <ul class="rmp-rows">
+        {% for product in version.scope %}
+            <li><strong>{{ product.name }}</strong>
+                <small>{{ [product.form, product.strength]|select|join(' · ') }}</small>
+                {% if product.registrations %}<small>{{ product.registrations|join(', ') }}</small>{% endif %}
+            </li>
+        {% endfor %}
+        </ul>
+        {% if version.applications %}<p class="rmp-note">{{ version.applications }}</p>{% endif %}
+    </section>
+</div>
+{% if can_edit and draft %}
+<details class="rmp-panel" {% if failed_action == 'overview' %}open{% endif %}>
+    <summary>{{ _('Изменить сведения версии') }}</summary>
+    <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/overview">
+        {{ hidden(request, card, version) }}
+        {{ version_fields(version, rmp.COUNTRIES, products, submitted.getlist('products') if submitted else version.scope|map(attribute='id')|list, people, today, submitted, true) }}
+        {{ button() }}
+    </form>
+</details>
+{% endif %}
+{% elif tab == 'new_version' and can_edit %}
+<section class="rmp-panel">
+    <h2>{{ _('Новая версия') }}</h2>
+    {% if task %}<p>{{ task.reason }} · {{ rmp_date(task.due) }}</p>{% endif %}
+    <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/version">
+        {{ hidden(request, card, version) }}
+        {% if task %}<input type="hidden" name="task" value="{{ task.id }}">{% endif %}
+        {{ field('Номер версии по документу', 'number', submitted.get('number') if submitted else '', required=true) }}
+        {{ version_fields(version_defaults, rmp.COUNTRIES, products, submitted.getlist('products') if submitted else version.scope|map(attribute='id')|list, people, today, submitted) }}
+        {{ button('Создать версию') }}
+    </form>
+</section>
+{% elif tab == 'plan' and can_edit %}
+<section class="rmp-panel">
+    <h2>{{ _('Изменить задачу обновления' if task else 'Запланировать обновление') }}</h2>
+    <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/{{ 'plan_edit' if task else 'plan' }}">
+        {{ hidden(request, card, version) }}
+        {% if task %}<input type="hidden" name="item" value="{{ task.id }}">{% endif %}
+        {{ area('Основание', 'reason', submitted.get('reason') if submitted else (task.reason if task else ''), true) }}
+        {{ area('Источник', 'source', submitted.get('source') if submitted else (task.source if task else ''), true) }}
+        {{ field('Срок', 'due', submitted.get('due') if submitted else (task.due if task else ''), 'date', true) }}
+        {{ select('Ответственный', 'owner', people, submitted.get('owner') if submitted else (task.owner.id if task else version.owner.id)) }}
+        {{ select('Связанная версия', 'linked', version_choices, submitted.get('linked') if submitted else (task.version_id if task else ''), 'Без связанной версии') }}
+        {% if task %}
+        <label class="rmp-checkbox rmp-wide"><input class="form-check-input" type="checkbox" name="done" value="1" {% if (submitted.get('done') if submitted else task.done) %}checked{% endif %}> {{ _('Задача выполнена') }}</label>
+        {% endif %}
+        {{ button() }}
+    </form>
+</section>
+{% elif tab == 'preparation' %}
+{% include '_rmp_preparation.html' %}
+{% elif tab == 'pack' %}
+{% include '_rmp_pack.html' %}
+{% elif tab == 'filings' %}
+{% include '_rmp_filings.html' %}
+{% elif tab == 'activities' %}
+{% include '_rmp_activities.html' %}
+{% elif tab == 'history' %}
+<section class="rmp-panel">
+    <h2>{{ _('История карточки') }}</h2>
+    <ul class="rmp-rows">
+    {% for event in history %}
+        <li><strong>{{ _(rmp.ACTIONS[event.action]) }}</strong>
+            <small>{{ history_date(event.timestamp) }}{% if event.user %} · {{ event.user.full_name or event.user.login }}{% endif %}</small>
+            {% if event.comment %}<p class="rmp-note">{{ event.comment }}</p>{% endif %}
+        </li>
+    {% endfor %}
+    </ul>
+</section>
+{% endif %}
+{% endblock %}

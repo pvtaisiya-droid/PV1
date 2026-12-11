@@ -1,0 +1,358 @@
+{% from "_psmf_source_table.html" import linked_source_table %}
+{% from "_psmf_text_editor.html" import psmf_docx_picker, psmf_format_toolbar, psmf_text_editor with context %}
+
+{% macro component_label(component) -%}
+    {{ component.code|replace('Приложение ', '') }}{% if component.code != (component.title_ru or component.title) %}. {{ component.title_ru or component.title }}{% endif %}
+{%- endmacro %}
+
+{% macro action_url(path, workspace=false) -%}
+    {{ path }}{% if selected_partner_id or pane or workspace %}?{% if selected_partner_id %}partner_id={{ selected_partner_id|urlencode }}{% endif %}{% if pane %}{% if selected_partner_id %}&amp;{% endif %}pane={{ pane }}{% endif %}{% if workspace %}{% if selected_partner_id or pane %}&amp;{% endif %}workspace=1{% endif %}{% endif %}
+{%- endmacro %}
+
+{% macro revision_fields(record, version) -%}
+    <input type="hidden" name="expected_version" value="{{ record.version }}">
+    <input type="hidden" name="expected_content_version" value="{{ version.row_version }}">
+{%- endmacro %}
+
+{% macro text_actions(record, current, area, endpoint, editable, archive) -%}
+    {% set is_partner = area == 'partner' %}
+    {% if is_partner %}
+    <a class="psmf-menu-item psmf-history-link" href="{{ block_editor_path(record.id, selected_partner_id, pane) }}" data-psmf-pane-url><i data-lucide="history"></i> История версий</a>
+    {% elif record.versions %}
+    <button type="button" class="psmf-menu-item psmf-history-link" data-bs-toggle="modal" data-bs-target="#component-version-history-{{ record.id }}"><i data-lucide="history"></i> История версий</button>
+    {% endif %}
+    {% if archive %}
+    <a class="psmf-menu-item" data-psmf-pane-url href="{{ psmf_url(tab, record.id, selected_partner_id, pane) }}">Вернуться к текущей версии</a>
+    {% elif editable %}
+    {{ psmf_docx_picker('psmf-text-' ~ area) }}
+    <form method="post" action="{{ action_url(endpoint ~ '/submit', is_partner) }}" data-psmf-pane-url>
+        {{ revision_fields(record, current) }}
+        <button class="psmf-menu-item" type="submit" data-psmf-submit><i data-lucide="send"></i> На согласование</button>
+    </form>
+    {% elif record.status == 'under_review' and (has_permission('approve') or has_permission('edit')) %}
+    <form class="psmf-approval-form" method="post" action="{{ action_url(endpoint ~ '/approve', is_partner) }}" data-psmf-pane-url>
+        {{ revision_fields(record, current) }}
+        <input class="form-control form-control-sm" name="approval_comment" aria-label="Комментарий утверждения" placeholder="Комментарий утверждения">
+        <button class="psmf-menu-item" type="submit">Утвердить</button>
+    </form>
+    {% elif record.status == 'approved' and (has_permission('create') or has_permission('edit')) %}
+    <form method="post" action="{{ action_url(endpoint ~ '/new-version', is_partner) }}" data-psmf-pane-url>
+        {{ revision_fields(record, current) }}
+        <button class="psmf-menu-item" type="submit">Создать новую версию</button>
+    </form>
+    {% endif %}
+{%- endmacro %}
+
+{% macro text_editor(version, current, record, area, endpoint, editing) -%}
+    <form class="psmf-text-editor" id="psmf-draft-{{ area }}" method="post" action="{{ action_url(endpoint ~ '/save', area == 'partner') }}" data-psmf-pane-url data-psmf-editor{% if not editing %} hidden{% endif %}>
+        {{ revision_fields(record, current) }}
+        {{ psmf_text_editor(version.content, 'psmf-text-' ~ area, 'Рабочий текст', 5, required=true, inline_toolbar=false) }}
+        <span class="visually-hidden" data-psmf-unsaved hidden>Есть несохранённые изменения</span>
+    </form>
+{%- endmacro %}
+
+{% macro editor_controls(version, area, editing) -%}
+    <div class="psmf-pane-editor-controls" id="psmf-format-menu-{{ area }}" data-psmf-editor-controls{% if not editing %} hidden{% endif %}>
+        {{ psmf_format_toolbar('psmf-text-' ~ area) }}
+        <label for="psmf-summary-{{ area }}" class="visually-hidden">Краткое описание изменения</label>
+        <input class="form-control form-control-sm" id="psmf-summary-{{ area }}" form="psmf-draft-{{ area }}" name="change_summary" value="{{ version.change_summary or '' }}" placeholder="Краткое описание изменения">
+    </div>
+{%- endmacro %}
+
+{% macro supporting_material(blocks, documents) -%}
+    {% for block in blocks %}
+    {% set version = block_current_version(block) %}
+    {% set data = block_sources.get(block.id) %}
+    <article class="psmf-material">
+        <div class="psmf-material-head">
+            <div>
+                <h4>{{ block.title_ru }}</h4>
+                <div class="psmf-muted">
+                    {{ block_type_labels.get(block.block_type, block.block_type) }}{% if version %} · Версия {{ version.version }}{% endif %}
+                    {% if block.block_type == 'PARTNER_BLOCK' and not block.partner_id %} · Без привязки к партнёру{% endif %}
+                </div>
+            </div>
+            {{ status_badge(block.status) }}
+        </div>
+        {% if data and data.rows %}
+        <div class="table-responsive mt-2">
+            <table class="table table-sm mb-0">
+                <caption class="visually-hidden">{{ data.title }}</caption>
+                <thead><tr>{% for header in data.headers %}<th scope="col">{{ header }}</th>{% endfor %}</tr></thead>
+                <tbody>{% for row in data.rows %}<tr>{% for value in row %}<td>{{ value if value is not none else '' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+            </table>
+        </div>
+        {% elif data %}
+        <p class="psmf-muted mb-0 mt-2">В источнике нет данных для этой таблицы.</p>
+        {% elif version and version.content %}
+        <div class="psmf-read-text mt-2">{{ version.content|psmf_text }}</div>
+        {% endif %}
+    </article>
+    {% endfor %}
+    {% for document in documents %}
+    <div class="psmf-file">
+        <i data-lucide="file-text" aria-hidden="true"></i>
+        <div class="psmf-file-details">
+            <div>
+                {% if document.storage_path or document.file_url %}
+                <a href="/documents/{{ document.id }}/view" target="_blank" rel="noopener">{{ document.document_title or document.file_name }}</a>
+                {% else %}{{ document.document_title or document.file_name }}{% endif %}
+            </div>
+            <div class="psmf-muted">
+                {% if document.document_version %}Версия {{ document.document_version }} · {% endif %}{{ _(document.status) }}
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+{%- endmacro %}
+
+{% macro material_actions(blocks, documents) -%}
+    <div class="psmf-pane-materials">
+        <div class="psmf-muted"><i data-lucide="paperclip"></i> Материалы</div>
+        {% for block in blocks %}
+        <div class="psmf-material-entry">
+            <div>{{ block.title_ru }}</div>
+            <div class="psmf-actions">
+                <a class="psmf-link" href="{{ block_editor_path(block.id, selected_partner_id, pane) }}" data-psmf-pane-url>{% if block.block_type != 'AUTO_TABLE_BLOCK' and block.status == 'draft' and has_permission('edit') %}Редактировать блок{% else %}Открыть блок{% endif %}</a>
+                {% if tab == 'annexes' and (has_permission('upload') or has_permission('edit')) %}
+                <a class="psmf-link" href="{{ block_editor_path(block.id, selected_partner_id, pane) }}#psmf-block-documents" data-psmf-pane-url>Добавить PDF</a>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+        {% for document in documents %}
+        <div class="psmf-material-entry">
+            <div>{{ document.document_title or document.file_name }}</div>
+            {% if document.storage_path or document.file_url %}
+            <a class="psmf-link" href="/documents/{{ document.id }}/view" target="_blank" rel="noopener">Просмотреть</a>
+            {% endif %}
+            {% if document.related_object_type in ('PartnerResponsiblePerson', 'ContractContact') %}
+            <a class="psmf-link" href="/contract-contacts/{{ document.related_object_id }}?psmf=1">Карточка контакта</a>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+{%- endmacro %}
+
+{% macro workspace_pane(area, title, caption, record, version, current, blocks, documents, archive=false) -%}
+    {% set is_partner = area == 'partner' %}
+    {% set blank_annex = not is_partner and tab == 'annexes' and version and not version.content|psmf_source|trim
+        and version.status == 'approved' and not archive %}
+    {% set editable = version and record.status == 'draft' and not archive and not version.is_locked and has_permission('edit') %}
+    {% set editing = editable and pane == area %}
+    {% set endpoint = '/psmf/' ~ ('blocks' if is_partner else 'components') ~ '/' ~ record.id if record else '' %}
+    {% set can_add_text = is_partner and selected_partner and can_have_partner_text and not record and has_permission('edit') %}
+    {% set has_materials = blocks or documents %}
+    <section class="psmf-pane" data-psmf-part="{{ area }}">
+        <header class="psmf-pane-header">
+            <div class="psmf-pane-identity">
+                <h3 id="psmf-heading-{{ area }}"><i data-lucide="{{ 'building-2' if area == 'common' else 'users' }}"></i> {{ title }}</h3>
+                {% if caption %}<span class="psmf-muted psmf-pane-caption" title="{{ caption }}">{{ caption }}</span>{% endif %}
+            </div>
+            <div class="psmf-pane-actions" role="group" aria-labelledby="psmf-heading-{{ area }}">
+                {% if version and not blank_annex %}{{ status_badge(version.status) }}{% endif %}
+                {% if editable %}
+                <button type="button" class="btn btn-outline-primary btn-sm psmf-edit-toggle"
+                        aria-controls="psmf-draft-{{ area }}" aria-expanded="{{ 'true' if editing else 'false' }}"
+                        aria-label="{{ 'К чтению' if editing else 'Редактировать' }}" title="{{ 'К чтению' if editing else 'Редактировать' }}" data-psmf-edit-toggle>
+                    <i data-lucide="pencil" aria-hidden="true"></i>
+                    <i data-lucide="book-open" aria-hidden="true"></i><span{% if editing %} hidden{% endif %}>Редактировать</span>
+                </button>
+                <button type="submit" form="psmf-draft-{{ area }}" class="btn btn-primary btn-sm" data-psmf-save{% if not editing %} hidden{% endif %}>Сохранить</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm psmf-icon-button" data-psmf-format-menu-toggle
+                        aria-controls="psmf-format-menu-{{ area }}" aria-expanded="{{ 'true' if editing else 'false' }}" title="Форматирование текста"
+                        aria-label="Форматирование текста"{% if not editing %} hidden{% endif %}><i data-lucide="type"></i></button>
+                {% endif %}
+                {% if is_partner and not selected_partner %}
+                <button type="button" class="btn btn-outline-primary btn-sm" data-psmf-choose-partner>Выбрать партнёра</button>
+                {% elif can_add_text %}
+                <form method="post" action="{{ action_url('/psmf/components/' ~ selected_component.id ~ '/partner-text', true) }}" data-psmf-pane-url>
+                    <input type="hidden" name="partner_id" value="{{ selected_partner_id }}">
+                    <button class="btn btn-outline-primary btn-sm" type="submit">Добавить текст партнёра</button>
+                </form>
+                {% endif %}
+                <a class="btn btn-outline-secondary btn-sm psmf-icon-button" href="{{ psmf_url(tab, selected_component.id, selected_partner_id, area, selected_version.id if selected_version_is_archive else none) }}"
+                   data-psmf-view="{{ area }}" title="Открыть отдельно" aria-label="Открыть отдельно: {{ title|lower }}"><i data-lucide="maximize" aria-hidden="true"></i></a>
+                <details class="psmf-tools psmf-pane-menu">
+                    <summary class="btn btn-outline-secondary btn-sm psmf-icon-button" title="Действия" aria-label="Действия: {{ title|lower }}"><i data-lucide="ellipsis"></i></summary>
+                    <div class="psmf-popover">
+                        <a class="psmf-menu-item" href="{{ psmf_url(tab, selected_component.id, selected_partner_id, area, selected_version.id if selected_version_is_archive else none) }}&amp;window=1"
+                           target="_blank" rel="noopener" data-psmf-window><i data-lucide="external-link"></i> В отдельное окно</a>
+                        {% if is_partner and linked_source %}
+                        <a class="psmf-menu-item" href="{{ linked_source.register_url }}"><i data-lucide="link"></i> {{ linked_source.title }}</a>
+                        {% endif %}
+                        {% if editable %}<div class="psmf-muted psmf-window-note" data-psmf-window-note hidden>В новом окне откроется сохранённый текст.</div>{% endif %}
+                        {% if version %}<div class="psmf-muted psmf-version-label">Версия {{ version.version }}</div>
+                        {{ text_actions(record, current, area, endpoint, editable, archive) }}{% endif %}
+                        {% if has_materials %}{{ material_actions(blocks, documents) }}{% endif %}
+                    </div>
+                </details>
+            </div>
+            {% if editable %}{{ editor_controls(version, area, editing) }}{% endif %}
+            <div class="psmf-save-feedback" data-psmf-save-feedback aria-live="polite" hidden></div>
+        </header>
+
+        <div class="psmf-pane-body" role="region" aria-labelledby="psmf-heading-{{ area }}" tabindex="0">
+            <div data-psmf-reading{% if editing %} hidden{% endif %}>
+                {% if archive %}
+                <p class="psmf-muted">Архивная версия {{ version.version }}. Только для чтения.</p>
+                {% endif %}
+                {% if version and not blank_annex %}
+                <div class="psmf-read-text" data-psmf-saved-text>{{ (version.content or 'Текст ещё не заполнен.')|psmf_text }}</div>
+                {% elif is_partner and not selected_partner %}
+                <p class="psmf-muted mb-0">Выберите партнёра в шапке раздела.</p>
+                {% elif not has_materials and not (is_partner and linked_source) %}
+                <p class="psmf-muted mb-0">{{ 'Материалы для выбранного партнёра пока не добавлены.' if is_partner else 'Общие материалы пока не добавлены.' }}</p>
+                {% endif %}
+                {% if is_partner and linked_source %}{{ linked_source_table(linked_source) }}{% endif %}
+                {{ supporting_material(blocks, documents) }}
+            </div>
+            {% if editable %}{{ text_editor(version, current, record, area, endpoint, editing) }}{% endif %}
+        </div>
+    </section>
+{%- endmacro %}
+
+<section class="psmf-workspace" data-psmf-workspace data-pane="{{ pane or '' }}"{% if not selected_partner %} data-partner-empty{% endif %}>
+    <header class="psmf-workspace-header">
+        <div class="psmf-workspace-title">
+            {% if selected_component %}
+            <button type="button" class="btn btn-outline-secondary btn-sm psmf-icon-button" aria-controls="psmf-sections app-sidebar app-topbar"
+                    aria-expanded="true" aria-label="Скрыть меню" title="Скрыть меню" data-psmf-focus-toggle hidden><i data-lucide="list-tree"></i></button>
+            {% endif %}
+            <h1>МФСФ <span>/ PSMF</span></h1>
+        </div>
+        <div class="psmf-header-tools">
+            <form class="psmf-partner-picker" method="get" action="/psmf" data-psmf-switch>
+                <input type="hidden" name="tab" value="{{ tab }}">
+                {% if selected_component %}<input type="hidden" name="component_id" value="{{ selected_component.id }}">{% endif %}
+                {% if selected_version_is_archive %}<input type="hidden" name="version_id" value="{{ selected_version.id }}">{% endif %}
+                <input type="hidden" name="pane" value="{{ pane or '' }}" data-psmf-pane-field>
+                {{ partner_picker(partners, 'psmf-partner', 'partner_id', 'Партнёр', 'Выберите партнёра', selected_partner_id, compact=true, remember=true, archive_menu=true) }}
+                <noscript><button class="btn btn-outline-primary btn-sm" type="submit">Выбрать</button></noscript>
+            </form>
+            {% if selected_component %}
+            <div class="btn-group btn-group-sm psmf-layout-switch" role="group" aria-label="Расположение частей" data-psmf-full-view hidden>
+                <button type="button" class="btn btn-outline-secondary" data-psmf-layout="side" aria-pressed="false" title="Рядом" aria-label="Рядом"><i data-lucide="columns-2"></i><span>Рядом</span></button>
+                <button type="button" class="btn btn-outline-secondary" data-psmf-layout="stack" aria-pressed="true" title="Сверху и снизу" aria-label="Сверху и снизу"><i data-lucide="rows-2"></i><span>Сверху и снизу</span></button>
+            </div>
+            {% endif %}
+            <a class="btn btn-primary btn-sm" href="{{ psmf_url('partner', partner_id=selected_partner_id) }}" aria-label="Комплект и версии"><i data-lucide="files"></i> Комплект<span class="psmf-kit-versions"> и версии</span></a>
+            <details class="psmf-tools">
+                <summary class="btn btn-outline-secondary btn-sm" aria-label="Действия с МФСФ"><i data-lucide="ellipsis"></i></summary>
+                <nav aria-label="Действия с МФСФ">
+                    {% for destination, label in [('overview', 'Комплектность'), ('approval', 'Согласование'), ('inspection', 'Инспекция'), ('settings', 'Настройки')] %}
+                    <a href="{{ psmf_url(destination, partner_id=selected_partner_id) }}">{{ label }}</a>
+                    {% endfor %}
+                    {% if has_permission('audit_view') %}
+                    <a href="{{ psmf_url('audit', partner_id=selected_partner_id) }}">История МФСФ</a>
+                    {% endif %}
+                </nav>
+            </details>
+        </div>
+    </header>
+    {% if selected_component %}
+    <div class="psmf-workspace-layout">
+        <nav id="psmf-sections" class="psmf-sections" aria-label="Разделы МФСФ" data-psmf-full-view>
+            <h2>Разделы МФСФ</h2>
+            <div class="psmf-section-list">
+                {% for section, first in section_choices %}
+                {% set section_tab = 'annexes' if section.code == '9' else 'chapters' %}
+                <a href="{{ psmf_url(section_tab, none if section_tab == 'annexes' else first.id, selected_partner_id) }}"
+                   title="{{ section.title_ru or section.title }}"{% if section == root %} aria-current="page"{% endif %}>
+                    <span class="psmf-section-code">{{ 'В' if section.code == 'ВВЕДЕНИЕ' else section.code }}</span>
+                    <span>{{ section_labels.get(section.code, section.title_ru or section.title) }}</span>
+                </a>
+                {% endfor %}
+            </div>
+            <form class="psmf-section-picker" method="get" action="/psmf" data-psmf-switch>
+                <input type="hidden" name="tab" value="annexes">
+                {% if selected_partner_id %}<input type="hidden" name="partner_id" value="{{ selected_partner_id }}">{% endif %}
+                <label for="psmf-section">Раздел</label>
+                <select id="psmf-section" class="form-select form-select-sm" name="component_id">
+                    {% for section, first in section_choices %}
+                    <option value="{{ '' if section.code == '9' else first.id }}"{% if section == root %} selected{% endif %}>
+                        {{ section_labels.get(section.code, section.title_ru or section.title) }}
+                    </option>
+                    {% endfor %}
+                </select>
+                <noscript><button class="btn btn-outline-primary btn-sm" type="submit">Выбрать</button></noscript>
+            </form>
+        </nav>
+        <div class="psmf-workspace-content">
+            <div class="psmf-navigation" data-psmf-full-view>
+                <div class="psmf-section-heading">
+                    <h2 title="{{ root.title_ru or root.title }}">
+                        {% if root.code not in ('ВВЕДЕНИЕ', '0') %}{{ root.code }}. {% endif %}{{ section_labels.get(root.code, root.title_ru or root.title) }}
+                    </h2>
+                    {% if group_choices and tab == 'annexes' %}
+                    <form method="get" action="/psmf" class="psmf-annex-picker" data-psmf-switch>
+                        <input type="hidden" name="tab" value="annexes">
+                        {% if selected_partner_id %}<input type="hidden" name="partner_id" value="{{ selected_partner_id }}">{% endif %}
+                        <label for="psmf-annex">Группа</label>
+                        <select id="psmf-annex" class="form-select form-select-sm" name="component_id">
+                            {% if group == root %}
+                            <option value="{{ root.id }}" selected>Все приложения</option>
+                            {% endif %}
+                            {% for item, first in group_choices %}
+                            <option value="{{ first.id }}"{% if item == group %} selected{% endif %}>{{ item.code|replace('Приложение ', '') }}. {{ subsection_labels.get(item.code, item.title_ru or item.title) }}</option>
+                            {% endfor %}
+                        </select>
+                        <noscript><button class="btn btn-outline-primary btn-sm" type="submit">Выбрать</button></noscript>
+                    </form>
+                    {% endif %}
+                </div>
+                {% if subsections %}
+                <nav class="psmf-subsections" aria-label="Подразделы">
+                    <a href="{{ psmf_url(tab, group.id, selected_partner_id) }}"{% if base_node == group %} aria-current="page"{% endif %}>Общее</a>
+                    {% for item in subsections %}
+                    <a href="{{ psmf_url(tab, item.id, selected_partner_id) }}" title="{{ component_label(item) }}"{% if base_node == item %} aria-current="page"{% endif %}>
+                        {{ item.code|replace('Приложение ', '') }} {{ subsection_labels.get(item.code, item.title_ru or item.title) }}
+                    </a>
+                    {% endfor %}
+                </nav>
+                {% endif %}
+                {% for parent, items, active in nested_levels %}
+                <form method="get" action="/psmf" class="psmf-nested-picker" data-psmf-switch>
+                    <input type="hidden" name="tab" value="{{ tab }}">
+                    {% if selected_partner_id %}<input type="hidden" name="partner_id" value="{{ selected_partner_id }}">{% endif %}
+                    <label for="psmf-point-{{ loop.index }}">Пункт {{ parent.code|replace('Приложение ', '') }}</label>
+                    <select id="psmf-point-{{ loop.index }}" class="form-select form-select-sm" name="component_id">
+                        <option value="{{ parent.id }}"{% if active == parent %} selected{% endif %}>{{ parent.code|replace('Приложение ', '') }}. Общие сведения</option>
+                        {% for item in items %}
+                        <option value="{{ item.id }}"{% if active == item %} selected{% endif %}>{{ component_label(item) }}</option>
+                        {% endfor %}
+                    </select>
+                    <noscript><button class="btn btn-outline-primary btn-sm" type="submit">Выбрать</button></noscript>
+                </form>
+                {% endfor %}
+            </div>
+
+            <div class="psmf-current-heading">
+                <h2 tabindex="-1" data-psmf-current>{{ component_label(selected_component) }}</h2>
+                {% if selected_component.code == 'Приложение З-3' %}
+                <a class="psmf-link" href="/safety-reference{% if selected_partner_id %}?partner_id={{ selected_partner_id|urlencode }}&amp;psmf=true{% endif %}">{{ _('Safety Information Register') }}</a>
+                {% endif %}
+                <a class="btn btn-outline-secondary btn-sm" href="{{ psmf_url(tab, selected_component.id, selected_partner_id, version_id=selected_version.id if selected_version_is_archive else none) }}" data-psmf-view=""><i data-lucide="panels-top-left"></i> К двум частям</a>
+            </div>
+
+            <div class="psmf-panes">
+                {{ workspace_pane('common', 'Общая часть', '', selected_component, selected_version,
+                    current_component_version, [] if selected_version_is_archive else common_blocks,
+                    [] if selected_version_is_archive else common_documents, selected_version_is_archive) }}
+                <div class="psmf-splitter" role="separator" aria-label="Размер общей части"
+                     aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" aria-valuenow="50"
+                     tabindex="0" data-psmf-splitter hidden></div>
+                {% set partner_version = block_current_version(partner_text) if partner_text else none %}
+                {{ workspace_pane('partner', 'Часть партнёра', selected_partner.partner_name if selected_partner else '',
+                    partner_text, partner_version, partner_version, partner_blocks, partner_documents) }}
+            </div>
+        </div>
+    </div>
+    {% if selected_component.versions %}
+    {{ component_versions_modal(selected_component, selected_version, current_component_version, tab) }}
+    {% endif %}
+    {% else %}
+    <p class="psmf-muted p-3 mb-0">В МФСФ пока нет разделов.</p>
+    {% endif %}
+</section>
+<script src="{{ url_for('static', path='psmf_workspace.js') }}?v=format-toolbar" defer></script>

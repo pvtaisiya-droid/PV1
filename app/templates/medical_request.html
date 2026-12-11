@@ -1,0 +1,102 @@
+{% extends 'base.html' %}
+{% block title %}{{ _('Medical request') }} {{ route.route_number }} — {{ _('PV System') }}{% endblock %}
+{% macro tokens(phase, tab) %}<input type="hidden" name="csrf" value="{{ csrf_token(request) }}"><input type="hidden" name="expected_version" value="{{ route.version }}"><input type="hidden" name="expected_report_version" value="{{ report.version }}"><input type="hidden" name="form_phase" value="{{ phase }}"><input type="hidden" name="return_step" value="{{ tab }}">{% endmacro %}
+{% macro field(name, label, type='text', wide=False) %}<label class="med-field {{ 'med-wide' if wide else '' }}">{{ _(label) }}<input class="form-control" type="{{ type }}" name="{{ name }}" value="{{ state.get(name) or '' }}" {% if type not in ['date'] %}maxlength="{{ 1000 if name == 'destination' else 255 }}"{% endif %}></label>{% endmacro %}
+{% macro file_links(items) %}<ul class="med-files">{% for file in items %}<li><a href="{% if file.version_id %}/medical-requests/{{ route.id }}/files/{{ file.version_id }}{% else %}/documents/{{ file.id }}/download{% endif %}">{{ file.file_name }}</a></li>{% else %}<li class="text-secondary small">{{ _('No files attached') }}</li>{% endfor %}</ul>{% endmacro %}
+{% macro file_input(group, label) %}<details class="med-file-picker"><summary>{{ _(label) }}{% if files[group] %} · {{ files[group]|length }}{% endif %}</summary><div class="med-field mt-2"><input type="hidden" name="{{ group }}_files_present" value="true">{% for file in files[group] %}<label class="form-check"><input class="form-check-input" name="{{ group }}_attachment_ids" type="checkbox" value="{{ file.id }}" checked><span class="form-check-label">{{ file.file_name }}</span></label>{% endfor %}{% if group == 'question' %}{% for document in documents %}{% if document.id not in state.files.question and document.document_type not in ['medical_answer', 'medical_proof'] %}<label class="form-check"><input class="form-check-input" name="question_attachment_ids" type="checkbox" value="{{ document.id }}"><span class="form-check-label">{{ document.file_name }}</span></label>{% endif %}{% endfor %}{% endif %}{% if has_permission('upload') %}<label class="med-field">{{ _('Add files') }}<input class="form-control" type="file" name="{{ group }}_files" multiple></label>{% endif %}</div></details>{% endmacro %}
+{% block content %}
+{% include "_medicine_picker_catalog.html" %}
+<link rel="stylesheet" href="{{ url_for('static', path='medical_requests.css') }}?v=20261120-1">
+<article class="med-card" id="medical-request" data-medical-card="{{ route.id }}" data-medical-step="{{ step }}">
+ <header class="med-header">
+  <div class="med-title"><div><a class="small" href="/medical-requests">{{ _('Medical requests') }}</a><h1>{{ _('Medical request') }} <span>{{ route.route_number }}</span></h1></div><span class="med-status" data-phase="{{ state.phase }}">{{ _(phase_labels[state.phase]) }}</span></div>
+  <div class="med-summary">
+   <div><span>{{ _('Source incoming message') }}</span><a href="/safety-reports/{{ report.id }}/intake?step=registration">{{ report.safety_report_number }}</a></div>
+   <div><span>{{ _('Received date') }}</span><strong>{{ report.received_date or report.received_at.date() }}</strong></div>
+   <div><span>{{ _('Responsible person') }}</span><strong>{{ owner.full_name or owner.login if owner else _('Not assigned') }}</strong></div>
+   <div><span>{{ _('Response deadline') }}</span><strong>{{ state.due_date or _('Not set') }}</strong></div>
+  </div>
+ </header>
+ <nav class="med-tabs" role="tablist" aria-label="{{ _('Medical request steps') }}">
+  {% for key,label in [('preparation','Question and preparation'),('review','Answer review'),('response','Response and completion')] %}<a role="tab" id="med-tab-{{ key }}" href="?step={{ key }}" data-med-tab="{{ key }}" aria-controls="med-panel-{{ key }}" aria-selected="{{ 'true' if step == key else 'false' }}"><span>{{ loop.index }}</span>{{ _(label) }}</a>{% endfor %}
+ </nav>
+ <div class="med-content">
+  {% if validation %}<div class="alert alert-warning" role="alert">{{ _(validation) }}<div class="small mt-1">{{ _('Text entries remain in the form. Select new files again after correcting the error.') }}</div></div>{% endif %}
+  {% if message and state.phase != 'closed' %}<div class="alert alert-success" role="status">{{ _(message) }}</div>{% endif %}
+  <div class="alert alert-info" data-medical-refresh hidden role="status">{{ _('This record was changed in another window. Save or copy your entries before refreshing.') }} <a href="{{ request.url.path }}">{{ _('Refresh') }}</a></div>
+  {% if state.phase == 'closed' %}<div class="med-completed" role="status"><strong>{{ _('Request completed') }}</strong><span>{{ _('Response provided') }}: {{ state.sent_date }} · {{ _(channels[state.channel]) }} · {{ state.recipient }}</span></div>{% endif %}
+
+  <section id="med-panel-preparation" role="tabpanel" aria-labelledby="med-tab-preparation" data-med-panel="preparation" {% if step != 'preparation' %}hidden{% endif %}>
+   <form action="/medical-requests/{{ route.id }}/save" method="post" enctype="multipart/form-data" data-med-form>
+    {{ tokens('draft', 'preparation') }}
+    <fieldset {% if state.phase != 'draft' or not has_permission('edit') %}disabled{% endif %}>
+     <div class="med-columns">
+      <div class="med-panel"><h2>{{ _('Original question') }}</h2>
+       <label class="med-field">{{ _('Exact question') }}<textarea class="form-control" name="question" rows="3" maxlength="100000">{{ state.question }}</textarea></label>
+       <div class="med-field"><label for="med-products">{{ _('Products') }}</label><select class="form-select" multiple size="3" name="product_ids" id="med-products" data-medicine-picker>{% for product in products %}<option value="{{ product.id }}" {% if product.id in state.product_ids %}selected{% endif %}>{{ product.product_name }}</option>{% endfor %}</select></div>
+       <label class="med-field">{{ _('Source of contact details') }}<select class="form-select" name="person_source">{% for key,label in [('sender','Message sender'),('reporter','Primary reporter'),('manual','Another requester')] %}<option value="{{ key }}" {% if state.person_source == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></label>
+       <label class="med-field" data-med-contact-picker {% if state.person_source != 'manual' %}hidden{% endif %}>{{ _('Contact from the directory') }}<select class="form-select" name="contact_id"><option value="">{{ _('Enter known details manually') }}</option>{% for contact in contacts %}<option value="{{ contact.id }}" {% if state.contact_id == contact.id %}selected{% endif %}>{{ contact.full_name }}{% if contact.email %} — {{ contact.email }}{% endif %}</option>{% endfor %}</select></label>
+       {{ field('name','Requester') }}<div class="med-two">{{ field('email','Reply email','email') }}{{ field('phone','Reply phone','tel') }}</div>
+       {% if has_permission('create') or has_permission('manage_reference_data') %}<label class="form-check" data-med-contact-save {% if state.person_source != 'manual' or state.contact_id %}hidden{% endif %}><input type="checkbox" class="form-check-input" name="save_contact" value="true" {% if save_contact_requested %}checked{% endif %}><span class="form-check-label">{{ _('Save to contacts for future use') }}</span></label>{% endif %}
+       {{ file_input('question','Question materials') }}
+      </div>
+      <div class="med-panel"><div class="med-panel-heading"><h2>{{ _('Answer preparation') }}</h2><span>{{ _('Version') }} {{ state.revision }}</span></div>
+       <div class="med-two"><label class="med-field">{{ _('Responsible person') }}<select class="form-select" name="owner_id"><option value="">{{ _('Not assigned') }}</option>{% for user in users %}<option value="{{ user.id }}" {% if state.owner_id == user.id %}selected{% endif %}>{{ user.full_name or user.login }}</option>{% endfor %}</select></label>{{ field('due_date','Response deadline','date') }}</div>
+       <label class="med-field">{{ _('Draft answer') }}<textarea class="form-control" name="draft" rows="7" maxlength="100000" placeholder="{{ _('Enter an answer or attach an answer file.') }}">{{ state.draft }}</textarea></label>
+       <label class="med-field">{{ _('Preparation sources') }}<textarea class="form-control" name="references" rows="2" maxlength="100000">{{ state.references }}</textarea></label>
+       {{ file_input('answer','Answer draft files') }}
+       <span class="med-help" data-help-hint>{{ _('The response deadline is entered manually for this request.') }}</span>
+      </div>
+     </div>
+    </fieldset>
+    {% if state.phase == 'draft' and has_permission('edit') %}<div class="med-actions"><button class="btn btn-outline-primary" type="submit">{{ _('Save') }}</button><button class="btn btn-primary" type="submit" formaction="/medical-requests/{{ route.id }}/submit">{{ _('Submit answer for review') }}</button></div>{% endif %}
+   </form>
+   {% if state.phase in ['review','approved'] and has_permission('edit') %}<form action="/medical-requests/{{ route.id }}/revise" method="post" class="med-actions">{{ tokens(state.phase, 'preparation') }}<span class="med-help" data-help-hint>{{ _('Changing the answer requires a new review.') }}</span><button class="btn btn-outline-primary" type="submit">{{ _('Return to preparation') }}</button></form>{% endif %}
+  </section>
+
+  <section id="med-panel-review" role="tabpanel" aria-labelledby="med-tab-review" data-med-panel="review" {% if step != 'review' %}hidden{% endif %}>
+   <div class="med-columns">
+    <div class="med-panel"><div class="med-panel-heading"><h2>{{ _('Answer for review') }}</h2><span>{{ _('Version') }} {{ state.revision }}</span></div><div class="med-answer">{{ frozen.text if frozen else state.draft or _('Answer not prepared') }}</div>{{ file_links(files.answer) }}<details><summary>{{ _('Question and preparation sources') }}</summary><div class="med-answer small mt-2">{{ frozen.question if frozen else state.question }}</div><div class="med-answer small text-secondary mt-2">{{ frozen.references if frozen else state.references }}</div></details></div>
+    <form action="/medical-requests/{{ route.id }}/save" method="post" class="med-panel" data-med-form>{{ tokens('review', 'review') }}<h2>{{ _('Answer review') }}</h2>
+     <div class="med-decision"><strong>{{ _(phase_labels[state.phase]) }}</strong>{% if state.phase == 'approved' %}<span>{{ _('The request stays open until the response is recorded.') }}</span>{% endif %}</div>
+     <fieldset {% if state.phase != 'review' or (not has_permission('edit') and not has_permission('approve')) %}disabled{% endif %}>
+      <label class="med-field">{{ _('Reviewer') }}<select class="form-select" name="reviewer_id"><option value="">{{ _('Not assigned') }}</option>{% for user in reviewers %}<option value="{{ user.id }}" {% if state.reviewer_id == user.id %}selected{% endif %}>{{ user.full_name or user.login }}</option>{% endfor %}</select></label>
+      <div class="med-field mt-3"><span>{{ _('Submitted for review') }}</span><span>{{ local_time(state.submitted_at) }}</span></div>
+      <label class="med-field mt-3">{{ _('Reviewer comments') }}<textarea class="form-control" name="review_notes" rows="4" maxlength="10000">{{ state.review_notes }}</textarea></label>
+     </fieldset>
+     {% if state.approved_at %}<span class="med-help">{{ _('Approved by') }}: {{ approval_user.full_name or approval_user.login if approval_user else '' }} · {{ local_time(state.approved_at) }}</span>{% endif %}
+     {% if state.phase == 'review' %}<span class="med-help" data-help-hint>{{ _('Approval is recorded under the current user account.') }}</span><div class="med-actions">
+      {% if has_permission('edit') %}<button class="btn btn-outline-secondary" type="submit">{{ _('Save') }}</button><button class="btn btn-outline-primary" type="submit" formaction="/medical-requests/{{ route.id }}/return">{{ _('Return for revision') }}</button>{% endif %}
+      {% if has_permission('approve') %}<button class="btn btn-primary" type="submit" formaction="/medical-requests/{{ route.id }}/approve">{{ _('Approve answer') }}</button>{% endif %}</div>{% endif %}
+     {% if state.phase == 'approved' %}<a class="btn btn-primary" href="?step=response" data-med-tab="response">{{ _('Continue to response') }}</a>{% endif %}
+    </form>
+   </div>
+  </section>
+
+  <section id="med-panel-response" role="tabpanel" aria-labelledby="med-tab-response" data-med-panel="response" {% if step != 'response' %}hidden{% endif %}>
+   <div class="med-columns">
+    <div class="med-panel"><div class="med-panel-heading"><h2>{{ _('Approved answer') }}</h2><span>{{ _('Version') }} {{ state.revision }}</span></div><div class="med-answer">{{ frozen.text if frozen else state.draft or _('Answer not prepared') }}</div>{{ file_links(files.answer) }}{% if state.approved_at %}<span class="med-help">{{ _('Approved by') }}: {{ approval_user.full_name or approval_user.login if approval_user else '' }}</span>{% endif %}<details><summary>{{ _('Original question') }}</summary><p class="med-answer small mt-2">{{ frozen.question if frozen else state.question }}</p></details></div>
+    <form action="/medical-requests/{{ route.id }}/save" method="post" enctype="multipart/form-data" class="med-panel" data-med-form>{{ tokens('approved', 'response') }}<h2>{{ _('Response delivery record') }}</h2>
+     {% if state.phase not in ['approved','closed'] %}<p class="med-help">{{ _('The answer must be approved before recording a response.') }}</p>{% endif %}
+     <fieldset {% if state.phase != 'approved' or not has_permission('edit') %}disabled{% endif %}>
+      {{ field('recipient','Response recipient') }}
+      <div class="med-two mt-3"><label class="med-field">{{ _('Response channel') }}<select class="form-select" name="channel">{% for key,label in channels.items() %}<option value="{{ key }}" {% if state.channel == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></label>{{ field('sent_date','Actual response date','date') }}</div>
+      <div class="mt-3">{{ field('destination','Response contact or address', wide=True) }}</div>
+      <label class="med-field mt-3"><span data-med-response-note>{{ _('Telephone response record') if state.channel == 'phone' else _('Outcome comment') }}</span><textarea class="form-control" name="send_note" rows="3" maxlength="10000">{{ state.send_note }}</textarea></label>
+      <div class="mt-3">{{ file_input('proof','Response evidence') }}</div>
+     </fieldset>
+     {% if state.phase == 'closed' %}{{ file_links(files.proof) }}{% endif %}
+     {% if state.phase == 'approved' and has_permission('edit') %}<div class="med-actions"><button class="btn btn-outline-secondary" type="submit">{{ _('Save') }}</button><button class="btn btn-primary" type="submit" formaction="/medical-requests/{{ route.id }}/complete">{{ _('Record response and complete') }}</button></div><span class="med-help" data-help-hint>{{ _('This action records an already delivered response.') }}</span>{% endif %}
+    </form>
+   </div>
+  </section>
+
+  <details class="med-history"><summary>{{ _('Work history and answer versions') }} · {{ state.history|length }}</summary>
+   <ol>{% for event in state.history|reverse %}<li><time>{{ local_time(event.at) }}</time><div>{{ _(event_labels.get(event.action,event.action)) }} · {{ _('Version') }} {{ event.revision }}<div class="med-help">{{ event.actor }}</div>{% if event.note %}<p class="med-answer small">{{ event.note }}</p>{% endif %}</div></li>{% endfor %}</ol>
+   {% for version in state.versions|reverse %}<details class="med-history-version"><summary>{{ _('Answer version') }} {{ version.number }}{% if version.approval %} · {{ _('Approved') }}{% endif %}</summary><p class="med-answer mt-2">{{ version.text }}</p>{{ file_links(version.files.answer) }}{% if version.returned %}<p class="small med-answer">{{ version.returned.comment }}</p>{% endif %}{% if version.approval %}<p class="med-help">{{ _('Approved by') }}: {{ version.approval.name }}</p>{% endif %}</details>{% endfor %}
+  </details>
+ </div>
+</article>
+<script type="application/json" id="medical-contact-data">{{ {'contacts':contact_data,'people':people}|tojson }}</script>
+<script src="{{ url_for('static', path='medical_requests.js') }}?v=20261120-1"></script>
+{% endblock %}

@@ -1,0 +1,38 @@
+<fieldset class="col-12" data-meddra-picker data-search-url="{{ url_for('search_meddra') }}"
+          data-csrf="{{ csrf_token(request) }}">
+    <legend class="h6 mb-2">Кодирование MedDRA</legend>
+    {% if coding_reaction and (coding_reaction.meddra_llt_code or coding_reaction.meddra_pt_code) %}
+    <div class="small mb-2" data-meddra-current>
+        <div class="fw-semibold">Сохранённое кодирование{% if coding_reaction.meddra_version %} · MedDRA {{ coding_reaction.meddra_version }}{% endif %}</div>
+        {% if coding_reaction.meddra_llt_code %}<div>LLT {{ coding_reaction.meddra_llt_code }} · {{ coding_reaction.meddra_llt_name or '' }}</div>{% endif %}
+        {% if coding_reaction.meddra_pt_code %}<div>PT {{ coding_reaction.meddra_pt_code }} · {{ coding_reaction.meddra_pt_name or '' }}</div>{% endif %}
+        {% if coding_reaction.meddra_soc_code %}<div>Основной SOC {{ coding_reaction.meddra_soc_code }} · {{ coding_reaction.meddra_soc_name or '' }}</div>{% endif %}
+    </div>
+    {% endif %}
+    <div data-meddra-lookup hidden>
+        <label class="form-label" for="meddra-query">Поиск по названию или коду LLT / PT</label>
+        <input id="meddra-query" class="form-control" type="search" autocomplete="off"
+               maxlength="120" aria-describedby="meddra-status">
+        <div id="meddra-status" class="form-text" data-help-hint role="status">Введите хотя бы два символа и выберите LLT из списка.</div>
+        <div data-meddra-results class="list-group overflow-auto mt-2" style="max-height: 19rem" hidden></div>
+    </div>
+    <div data-meddra-selected class="border rounded p-2" hidden>
+        <div data-meddra-summary class="small"></div>
+        <button class="btn btn-sm btn-outline-secondary mt-2" data-meddra-clear type="button">Отменить выбор</button>
+    </div>
+    <input type="hidden" name="meddra_selection">
+    <details class="mt-2" data-meddra-manual>
+        <summary class="small text-secondary">Ручной ввод кодов и версии</summary>
+        <div class="row g-2 mt-1">
+            {% for field, label in [('meddra_llt_code', 'Код LLT'), ('meddra_llt_name', 'Название LLT'),
+                                    ('meddra_pt_code', 'Код PT'), ('meddra_pt_name', 'Название PT'),
+                                    ('meddra_version', 'Версия MedDRA')] %}
+            <div class="col-md-6">
+                <label class="form-label">{{ label }}
+                    <input class="form-control" name="{{ field }}" value="{{ (coding_reaction|attr(field) or '') if coding_reaction else '' }}">
+                </label>
+            </div>
+            {% endfor %}
+        </div>
+    </details>
+</fieldset>

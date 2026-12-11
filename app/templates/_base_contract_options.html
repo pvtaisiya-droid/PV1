@@ -1,0 +1,10 @@
+{% macro base_contract_options(current_contract, selected_id=None) -%}
+    {% set selected_id = current_contract.parent_contract_id if current_contract else selected_id %}
+    <option value="">{{ _('Select base contract') }}</option>
+    {% for base_contract in base_contracts if not current_contract or base_contract.id != current_contract.id %}
+        {% set base_product_names = base_contract.linked_products|map(attribute='product_name')|join(', ') %}
+        <option value="{{ base_contract.id }}" data-partner-id="{{ base_contract.partner_id }}" data-product-ids="{{ base_contract.product_ids|join(',') }}" {% if selected_id == base_contract.id %}selected{% endif %}>
+            {{ base_contract.contract_number }} - {{ base_contract.partner.partner_name if base_contract.partner else "" }}{% if base_product_names %} / {{ base_product_names }}{% endif %}
+        </option>
+    {% endfor %}
+{%- endmacro %}

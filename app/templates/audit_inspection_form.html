@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Новый аудит или инспекция — {{ _('PV System') }}{% endblock %}
+{% block page_guide_button %}{% endblock %}
+
+{% block content %}
+<section class="surface">
+    <header class="mb-3">
+        <h1 class="h4 mb-0">Новый аудит или инспекция</h1>
+    </header>
+    {% if validation %}<p class="alert alert-warning" role="alert">{{ validation }}</p>{% endif %}
+    <form method="post" action="/tasks/audit-inspection/new" data-event-wizard>
+        <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+        <input type="hidden" name="plan_filter" value="{{ plan_filter }}">
+        <div data-event-progress hidden>
+        <ol class="list-unstyled d-flex flex-wrap gap-2 mb-3" aria-label="Шаги сценария">
+            <li><span class="status-pill">Тип события</span></li>
+            <li><span class="status-pill" data-event-details-label>Участники</span></li>
+            <li><span class="status-pill">Срок и ответственный</span></li>
+            <li><span class="status-pill">Проверка</span></li>
+        </ol>
+        </div>
+
+        <fieldset data-event-step class="mb-3">
+            <legend class="h6" tabindex="-1">Тип события</legend>
+            {% for code, label in [('audit', 'Аудит'), ('inspection', 'Инспекция')] %}
+            <label class="form-check mb-2">
+                <input class="form-check-input" type="radio" name="event_type" value="{{ code }}" required{% if values.get('event_type') == code %} checked{% endif %}>
+                <span class="form-check-label">{{ label }}</span>
+            </label>
+            {% endfor %}
+        </fieldset>
+
+        <fieldset data-event-step class="mb-3">
+            <legend class="h6" tabindex="-1" data-event-details-label>Участники</legend>
+            {% for kind, fields in [
+                ('audit', [('audit_organizer', 'Кто проводит аудит', 255), ('audit_target', 'Кого или что аудируют', 240)]),
+                ('inspection', [('inspection_authority', 'Какой орган проводит инспекцию', 255), ('inspection_target', 'Кого или что инспектируют', 240)])
+            ] %}
+            <div data-event-fields="{{ kind }}">
+                <div class="row g-3">
+                    {% for name, label, length in fields %}
+                    <div class="col-md-6">
+                        <label class="form-label" for="{{ name }}">{{ label }}</label>
+                        <input class="form-control" id="{{ name }}" name="{{ name }}" maxlength="{{ length }}" value="{{ values.get(name) or '' }}">
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
+        </fieldset>
+
+        <fieldset data-event-step class="mb-3">
+            <legend class="h6" tabindex="-1">Срок и ответственный</legend>
+            <div class="row g-3">
+                <div class="col-md-6">{% include "_plan_deadline_fields.html" %}</div>
+                <div class="col-md-6">
+                    <label class="form-label" for="event-responsible">Ответственный</label>
+                    <input class="form-control" id="event-responsible" name="responsible_person" list="event-users" maxlength="255" value="{{ values.get('responsible_person') or '' }}" required>
+                    <datalist id="event-users">
+                        {% for user in users %}<option value="{{ user.full_name or user.email }}">{% endfor %}
+                    </datalist>
+                </div>
+            </div>
+        </fieldset>
+
+        <fieldset data-event-step class="mb-3" hidden>
+            <legend class="h6" tabindex="-1">Проверьте запись для Плана ФН</legend>
+            <dl class="row mb-0" data-event-review></dl>
+        </fieldset>
+
+        <div class="d-flex flex-wrap gap-2">
+            <div data-event-back hidden><button class="btn btn-outline-primary" type="button">Назад</button></div>
+            <div data-event-next hidden><button class="btn btn-primary" type="button">Далее</button></div>
+            <div data-event-save><button class="btn btn-primary" type="submit">Добавить в план</button></div>
+            <a class="btn btn-outline-secondary" href="{{ return_url }}">{{ _('Cancel') }}</a>
+        </div>
+    </form>
+</section>
+<script src="{{ url_for('static', path='plan_event.js') }}"></script>
+{% endblock %}

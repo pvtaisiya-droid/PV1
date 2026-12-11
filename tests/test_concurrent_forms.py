@@ -168,7 +168,7 @@ def test_document_stale_forms_leave_files_versions_links_and_audit_intact(client
     row_id, original, path = document(client)
     inclusion_url = f"/documents/{row_id}/psmf-inclusion"
     version_url = f"/documents/{row_id}/versions"
-    page = client.get("/documents")
+    page = client.get("/documents", params={"view": "files"})
     assert int(Forms(page.text).forms[version_url]["expected_version"]) == original
     saved = client.post(inclusion_url, data={"expected_version": original}, follow_redirects=False)
     assert saved.status_code == 303, saved.text

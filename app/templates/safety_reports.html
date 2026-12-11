@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% from "_message_receiver.html" import receiver_label, receiver_options with context %}
 {% block title %}{{ _('Safety Reports') }} - {{ _('PV System') }}{% endblock %}
 
@@ -8,6 +9,7 @@
         <h1 class="h3 mb-1">Входящие сообщения</h1>
         <div class="text-secondary small">{{ filtered_count|default(reports|length) }} {{ _('records') }}</div>
     </div>
+    {% include "_message_journal_export.html" %}
 </div>
 
 {% if message %}
@@ -28,13 +30,7 @@
             <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('Report no.') }} / {{ _('Reporter') }} / {{ _('Subject') }}">
         </div>
         <div class="col-md-3">
-            <label class="form-label">{{ _('Partner') }}</label>
-            <select class="form-select" name="partner_id">
-                <option value="">{{ _('All') }}</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+            {{ partner_picker(partners, 'safety-reports-filter-partner', 'partner_id', _('Partner'), _('All'), filters.partner_id, remember=true) }}
         </div>
         <div class="col-md-4">
             <label class="form-label" for="safety-product-filter">{{ _('Product') }}</label>

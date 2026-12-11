@@ -1,0 +1,82 @@
+{% macro field(label, key, value='', type='text', required=false, maximum='') -%}
+<label class="rmp-field"><span>{{ _(label) }}</span>
+    <input class="form-control form-control-sm" name="{{ key }}" type="{{ type }}" value="{{ value or '' }}"
+           {% if required %}required{% endif %}{% if maximum %} max="{{ maximum }}"{% endif %}>
+</label>
+{%- endmacro %}
+
+{% macro area(label, key, value='', required=false) -%}
+<label class="rmp-field rmp-wide"><span>{{ _(label) }}</span>
+    <textarea class="form-control form-control-sm" name="{{ key }}" rows="3" {% if required %}required{% endif %}>{{ value or '' }}</textarea>
+</label>
+{%- endmacro %}
+
+{% macro select(label, key, options, value='', blank='') -%}
+<label class="rmp-field"><span>{{ _(label) }}</span>
+    <select class="form-select form-select-sm" name="{{ key }}"{% if not blank %} required{% endif %}>
+        {% if blank %}<option value="">{{ _(blank) }}</option>{% endif %}
+        {% for id, caption in options %}<option value="{{ id }}" {% if id == value %}selected{% endif %}>{{ _(caption) }}</option>{% endfor %}
+    </select>
+</label>
+{%- endmacro %}
+
+{% macro hidden(request, card, version) -%}
+<input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+<input type="hidden" name="expected_version" value="{{ card.version }}">
+<input type="hidden" name="version_id" value="{{ version.id }}">
+{%- endmacro %}
+
+{% macro button(label='Сохранить') -%}
+<div class="rmp-wide"><button class="btn btn-primary btn-sm" type="submit">{{ _(label) }}</button></div>
+{%- endmacro %}
+
+{% macro checklist(options, key, selected) -%}
+{% for id, caption in options %}
+<label class="rmp-checkbox"><input type="checkbox" class="form-check-input" name="{{ key }}" value="{{ id }}" {% if id in selected %}checked{% endif %}> <span>{{ _(caption) }}</span></label>
+{% endfor %}
+{%- endmacro %}
+
+{% macro version_fields(data, countries, products, selected, people, today, submitted=none, retain_scope=false) -%}
+{{ area('Основание', 'reason', submitted.get('reason') if submitted else data.reason, true) }}
+{{ select('Ответственный', 'owner', people, submitted.get('owner') if submitted else data.owner.id) }}
+{{ field('Плановый срок', 'due', submitted.get('due') if submitted else data.due, 'date') }}
+{{ field('Дата окончания сбора данных', 'cutoff', submitted.get('cutoff') if submitted else data.cutoff, 'date', maximum=today) }}
+{{ field('Дата подписания', 'signed', submitted.get('signed') if submitted else data.signed, 'date', maximum=today) }}
+<fieldset class="rmp-wide">
+    <legend>{{ _('Государства') }}</legend>
+    <div class="rmp-options">{{ checklist(countries.items(), 'markets', submitted.getlist('markets') if submitted else data.markets) }}</div>
+</fieldset>
+<fieldset class="rmp-wide">
+    <legend>{{ _('Состав препаратов') }}</legend>
+    <div class="rmp-options rmp-products">
+    {% for product in products %}
+        {% set form_name = product.dosage_form_ref.name_ru if product.dosage_form_ref else product.dosage_form %}
+        <label class="rmp-checkbox">
+            <input type="checkbox" class="form-check-input" name="products" value="{{ product.id }}" {% if product.id in selected %}checked{% endif %}>
+            <span>{{ product.product_name }}{% if form_name %} · {{ form_name }}{% endif %}{% if product.strength %} · {{ product.strength }}{% endif %}</span>
+        </label>
+    {% endfor %}
+    {% if retain_scope %}
+    {% set catalog_ids = products|map(attribute='id')|list %}
+    {% for product in data.scope if product.id not in catalog_ids %}
+        <label class="rmp-checkbox">
+            <input type="checkbox" class="form-check-input" name="products" value="{{ product.id }}" {% if product.id in selected %}checked{% endif %}>
+            <span>{{ product.name }} · {{ _('Снимок версии') }}</span>
+        </label>
+    {% endfor %}
+    {% endif %}
+    {% if not products and not (retain_scope and data.scope) %}
+        <span>{{ _('У держателя нет препаратов в справочнике.') }}</span>
+    {% endif %}
+    </div>
+</fieldset>
+{{ area('Номера заявок и уточнения по РУ', 'applications', submitted.get('applications') if submitted else data.applications) }}
+{%- endmacro %}
+
+{% macro file_link(card, file) -%}
+{% if file %}<a class="rmp-file" href="/rmp/{{ card.id }}/files/{{ file.id }}">{{ file.name }}</a>{% else %}<span class="rmp-muted">—</span>{% endif %}
+{%- endmacro %}
+
+{% macro badge(label, state) -%}
+<span class="rmp-status" data-state="{{ state }}">{{ _(label) }}</span>
+{%- endmacro %}

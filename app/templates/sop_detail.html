@@ -2,7 +2,10 @@
 {% from "_immutable_documents.html" import immutable_documents_block with context %}
 {% block title %}{{ sop.sop_code }} - {{ _('SOPs and Instructions') }}{% endblock %}
 
+{% block body_class %}workflow-page{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='workflow.css') }}?v=20261130">
+<section class="workflow-frame">
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
         <div class="text-secondary small">{{ _('SOP card') }}</div>
@@ -13,14 +16,26 @@
             <span class="badge text-bg-light">{{ _(sop.process_area) }}</span>
         </div>
     </div>
-    <a class="btn btn-outline-secondary btn-sm icon-button" href="/sops"><i data-lucide="arrow-left"></i><span>{{ _('SOPs and Instructions') }}</span></a>
+    <div class="workflow-actions">
+        <a class="btn btn-outline-secondary btn-sm" href="/sops">В реестр</a>
+        {% if has_permission('edit') or has_permission('manage_sop_versions') or has_permission('manage_reference_data') %}
+        <a class="btn btn-outline-secondary btn-sm" href="/sops/{{ sop.id }}/scope">Принадлежность</a>
+        <a class="btn btn-primary btn-sm" href="/sops/{{ sop.id }}/approved/new">Добавить утверждённую версию</a>
+        {% endif %}
+    </div>
 </div>
 
 {% if message %}<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>{% endif %}
 {% if error %}<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>{% endif %}
 {% if validation %}<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>{% endif %}
 
-<ul class="nav nav-tabs mb-3" role="tablist">
+<nav class="workflow-tabs" aria-label="Карточка СОП">
+    <a href="/sops/{{ sop.id }}" aria-current="page">Карточка СОП</a>
+    <a href="/sops/{{ sop.id }}/versions">Все утверждённые версии</a>
+    <a href="/sops/{{ sop.id }}/forms">Формы</a>
+</nav>
+<div class="workflow-scroll">
+<ul class="nav nav-tabs mb-1" role="tablist">
     <li class="nav-item" role="presentation"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#general" type="button" role="tab">{{ _('General information') }}</button></li>
     <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#file-version" type="button" role="tab">{{ _('File and version') }}</button></li>
     <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#processes" type="button" role="tab">{{ _('Related processes') }}</button></li>
@@ -36,6 +51,9 @@
         <section class="surface">
             <div class="row g-3">
                 <div class="col-md-3"><span class="text-secondary small">{{ _('SOP code') }}</span><div class="fw-semibold">{{ sop.sop_code }}</div></div>
+                <div class="col-md-3"><span class="text-secondary small">Действующая утверждённая версия</span>
+                    <div>{% if current_approved %}<a href="/sops/{{ sop.id }}/versions/{{ current_approved.id }}">{{ current_approved.version_label }}</a>{% else %}—{% endif %}</div>
+                </div>
                 <div class="col-md-3"><span class="text-secondary small">{{ _('Document type') }}</span><div>{{ _(sop.document_type) }}</div></div>
                 <div class="col-md-3"><span class="text-secondary small">{{ _('Status') }}</span><div>{{ _(sop.status) }}</div></div>
                 <div class="col-md-3"><span class="text-secondary small">{{ _('Process area') }}</span><div>{{ _(sop.process_area) }}</div></div>
@@ -97,7 +115,7 @@
             <h2 class="h6 section-title">{{ _('Training') }}</h2>
             <div class="empty-state">
                 <span class="status-pill">{% if sop.training_required %}{{ _('Training required') }}{% else %}{{ _('Training not required') }}{% endif %}</span>
-                <p class="mb-0 text-secondary">{{ _('Training tracking will be added in the next phase.') }}</p>
+                <a href="/training?tab=assignments&amp;sop_id={{ sop.id }}">Связанное обучение</a>
             </div>
         </section>
     </div>
@@ -132,4 +150,6 @@
         </section>
     </div>
 </div>
+</div>
+</section>
 {% endblock %}

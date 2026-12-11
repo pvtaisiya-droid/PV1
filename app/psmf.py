@@ -14,8 +14,9 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.orm.attributes import flag_modified
 
-from app import crud, psmf_export
+from app import crud, psmf_export, psmf_sources, psmf_text
 from app.audit import log_audit
+from app.concurrency import lock_snapshot_inputs
 from app.models import (
     Attachment,
     AuditTrail,
@@ -56,9 +57,11 @@ DEFAULT_EMPTY_STATE_TEXT = "На дату формирования МФСФ св
 PSMF_COMPONENT_TYPES = ["MAIN_SECTION", "SUBSECTION", "ANNEX_GROUP", "ANNEX"]
 PSMF_SCOPES = ["GLOBAL", "PARTNER_SPECIFIC"]
 PSMF_STATUSES = ["draft", "under_review", "approved", "replaced", "obsolete"]
+PSMF_PARTNER_TEXT_BLOCK = "PARTNER_TEXT_BLOCK"
 PSMF_BLOCK_TYPES = [
     "GLOBAL_BLOCK",
     "PARTNER_BLOCK",
+    PSMF_PARTNER_TEXT_BLOCK,
     "MANUAL_BLOCK",
     "AUTO_TABLE_BLOCK",
     "EMPTY_STATE_BLOCK",
@@ -87,6 +90,7 @@ PSMF_STATUS_LABELS = {
 PSMF_BLOCK_TYPE_LABELS = {
     "GLOBAL_BLOCK": "Общий блок",
     "PARTNER_BLOCK": "Партнерский блок",
+    PSMF_PARTNER_TEXT_BLOCK: "Индивидуальный текст партнёра",
     "MANUAL_BLOCK": "Ручной блок",
     "AUTO_TABLE_BLOCK": "Автотаблица",
     "EMPTY_STATE_BLOCK": "Сведения об отсутствии данных",
@@ -713,7 +717,7 @@ def first_user_id(db: Session) -> str | None:
 
 
 def short_text(value: str | None, limit: int = 500) -> str:
-    value = (value or "").strip()
+    value = psmf_text.source_text(value).strip()
     if len(value) <= limit:
         return value
     return f"{value[:limit]}..."
@@ -744,8 +748,18 @@ def display_title(component: PSMFComponent) -> str:
     return component.title_ru or component.title
 
 
+def is_main_text_component(component: PSMFComponent) -> bool:
+    return (
+        component.component_type in {"MAIN_SECTION", "SUBSECTION"}
+        and component.code != "9"
+    )
+
+
 def is_partner_specific_block(block: PSMFBlock) -> bool:
-    return block.block_type == "PARTNER_BLOCK" or block.source_module in PSMF_PARTNER_SOURCE_MODULES
+    return (
+        block.block_type in {"PARTNER_BLOCK", PSMF_PARTNER_TEXT_BLOCK}
+        or block.source_module in PSMF_PARTNER_SOURCE_MODULES
+    )
 
 
 def is_partner_specific_component(component: PSMFComponent) -> bool:
@@ -1160,6 +1174,64 @@ def create_new_component_version(
     return component
 
 
+def create_partner_text_block(
+    db: Session,
+    *,
+    component_id: str,
+    partner_id: str,
+    created_by: str,
+    user_id: str | None = None,
+) -> PSMFBlock:
+    lock_snapshot_inputs(db, ("PSMFComponent", "PSMFBlock", "Partner"))
+    component = get_psmf_component(db, component_id)
+    if not component or not is_main_text_component(component):
+        raise ValueError("Выберите раздел основного текста МФСФ.")
+    partner = crud.get_partner(db, partner_id)
+    if not partner:
+        raise ValueError("Партнёр не найден.")
+
+    # The existing uniqueness constraint covers this stable section/partner key.
+    code = f"partner-text-{partner.id}"
+    for existing in component.blocks:
+        if existing.block_type == PSMF_PARTNER_TEXT_BLOCK and existing.code == code:
+            if existing.is_deleted:
+                raise ValueError("Индивидуальный блок этого партнёра находится в архиве.")
+            db.commit()
+            return existing
+
+    block = PSMFBlock(
+        component_id=component.id,
+        code=code,
+        title_ru=PSMF_BLOCK_TYPE_LABELS[PSMF_PARTNER_TEXT_BLOCK],
+        block_type=PSMF_PARTNER_TEXT_BLOCK,
+        scope="PARTNER_SPECIFIC",
+        partner_id=partner.id,
+        is_required=False,
+    )
+    db.add(block)
+    db.flush()
+    version = PSMFBlockVersion(
+        block_id=block.id,
+        version="0.1",
+        content="",
+        created_by_text=created_by,
+    )
+    db.add(version)
+    db.flush()
+    block.current_version_id = version.id
+    log_psmf_event(
+        db,
+        entity_type="PSMF_BLOCK",
+        entity_id=block.id,
+        action="block_created",
+        title=block.title_ru,
+        details=f"Раздел {component.code}, партнёр {partner.partner_name}.",
+        user_id=user_id,
+    )
+    db.commit()
+    return block
+
+
 def save_block_draft(
     db: Session,
     block: PSMFBlock,
@@ -1199,6 +1271,8 @@ def submit_block_for_review(db: Session, block: PSMFBlock, *, user_id: str | Non
     version = current_block_version(block)
     if block.status != "draft" or not version:
         raise ValueError("На проверку можно отправить только черновик блока.")
+    if block.block_type == PSMF_PARTNER_TEXT_BLOCK and not psmf_text.source_text(version.content).strip():
+        raise ValueError("Сохраните текст индивидуального блока перед отправкой на проверку.")
     block.status = "under_review"
     block.updated_at = utcnow()
     block.version += 1
@@ -1935,7 +2009,7 @@ def source_data_for_block(
                 contract.contract_number,
                 contract.contract_type,
                 str(contract.contract_date),
-                str(contract.valid_until),
+                str(contract.valid_until) if contract.valid_until else "Бессрочно",
                 ", ".join(product.product_name for product in contract.linked_products),
             )
             for contract in contracts
@@ -1977,22 +2051,10 @@ def source_data_for_block(
         return table_source("SOP", ["Код", "Название", "Версия", "Статус", "Процесс", "Review"], rows)
 
     if source == "psur":
-        product_ids = {product.id for product in partner_products(db, partner)} if partner else set()
-        query = db.query(PSURPlan).filter(PSURPlan.is_deleted.is_(False))
-        if product_ids:
-            query = query.filter(PSURPlan.product_id.in_(product_ids))
-        plans = query.order_by(PSURPlan.reporting_period_end.desc()).all()
-        rows = [
-            (
-                plan.psur_type,
-                plan.product.product_name if plan.product else "",
-                str(plan.reporting_period_start),
-                str(plan.reporting_period_end),
-                plan.status,
-            )
-            for plan in plans
-        ]
-        return table_source("ПООБ/PBRER", ["Тип", "Препарат", "Период с", "Период по", "Статус"], rows)
+        data = psmf_sources.linked_annex_source(db, psmf_sources.PSUR_ANNEX, partner.id if partner else None)
+        if not data:
+            return empty_source("Партнёр не выбран.")
+        return table_source(data["title"], data["headers"], data["rows"])
 
     return empty_source("Источник данных пока не подключен.")
 
@@ -2021,8 +2083,14 @@ def render_block_for_partner(
     block: PSMFBlock,
     partner: Partner,
     settings: PSMFSettings,
+    *,
+    approved_partner_text_only: bool = False,
 ) -> dict[str, Any]:
-    version = current_block_version(block)
+    inline_text = block.block_type == PSMF_PARTNER_TEXT_BLOCK
+    if inline_text and approved_partner_text_only:
+        version = latest_approved_block_version(block)
+    else:
+        version = current_block_version(block)
     source_data = source_data_for_block(db, block, partner) if block.block_type == "AUTO_TABLE_BLOCK" else None
     if block.block_type == "AUTO_TABLE_BLOCK":
         content = source_data["text"] if source_data and source_data["count"] else settings.default_empty_state_text
@@ -2030,6 +2098,8 @@ def render_block_for_partner(
         content = settings.default_empty_state_text
     elif version:
         content = version.content
+    elif inline_text:
+        content = ""
     else:
         content = DEFAULT_COMPONENT_TEXT
     content = content.replace("{{partner_name}}", partner.partner_name)
@@ -2038,11 +2108,12 @@ def render_block_for_partner(
         "version": version,
         "content": content,
         "source_data": source_data,
+        "inline_text": inline_text,
     }
 
 
 def normalized_psmf_text(value: str | None) -> str:
-    return " ".join((value or "").split())
+    return " ".join(psmf_text.plain_text(value).split())
 
 
 def is_empty_partner_specific_block(block_row: dict[str, Any], settings: PSMFSettings) -> bool:
@@ -2073,7 +2144,9 @@ def is_empty_component_content(content: str | None, settings: PSMFSettings) -> b
     return normalized_content in empty_texts
 
 
-def build_partner_psmf(db: Session, partner_id: str) -> dict[str, Any] | None:
+def build_partner_psmf(
+    db: Session, partner_id: str, *, approved_partner_text_only: bool = False,
+) -> dict[str, Any] | None:
     partner = (
         db.query(Partner)
         .filter(Partner.id == partner_id, Partner.is_deleted.is_(False))
@@ -2097,14 +2170,22 @@ def build_partner_psmf(db: Session, partner_id: str) -> dict[str, Any] | None:
             for block in component.blocks
             if not block.is_deleted
             and (
-                not is_partner_specific_block(block)
-                or block.partner_id is None
-                or block.partner_id == partner.id
+                block.partner_id == partner.id
+                or (
+                    block.block_type != PSMF_PARTNER_TEXT_BLOCK
+                    and (block.partner_id is None or not is_partner_specific_block(block))
+                )
             )
         ]
         rendered_block_rows = [
-            render_block_for_partner(db, block, partner, settings)
+            render_block_for_partner(
+                db, block, partner, settings, approved_partner_text_only=approved_partner_text_only,
+            )
             for block in applicable_blocks
+        ]
+        rendered_block_rows = [
+            block_row for block_row in rendered_block_rows
+            if not block_row["inline_text"] or psmf_text.source_text(block_row["content"]).strip()
         ]
         block_rows = rendered_block_rows
         if settings.skip_empty_partner_specific_blocks:
@@ -2121,6 +2202,7 @@ def build_partner_psmf(db: Session, partner_id: str) -> dict[str, Any] | None:
                 "version": version,
                 "content": content,
                 "blocks": block_rows,
+                "linked_source": psmf_sources.linked_annex_source(db, component.code, partner.id),
             }
         )
     warnings = collect_psmf_warnings(db, partner_id=partner.id, rows=rows)
@@ -2313,7 +2395,7 @@ def create_partner_build(
     build_type = build_type.upper()
     if build_type not in PSMF_BUILD_TYPES:
         raise ValueError("Неподдерживаемый тип сборки МФСФ.")
-    preview = build_partner_psmf(db, partner_id)
+    preview = build_partner_psmf(db, partner_id, approved_partner_text_only=build_type == "FINAL")
     if not preview:
         raise ValueError("Партнер не найден.")
     settings = preview["settings"]
@@ -2353,6 +2435,8 @@ def create_partner_build(
                 block_type=None,
                 status=component.status,
                 included_content_snapshot=row["content"],
+                source_data_snapshot_json=json.dumps(row["linked_source"], ensure_ascii=False)
+                if row.get("linked_source") else None,
             )
         )
         for block_row in row["blocks"]:
@@ -2369,7 +2453,7 @@ def create_partner_build(
                     code=block.code,
                     title_ru=block.title_ru,
                     block_type=block.block_type,
-                    status=block.status,
+                    status=block_version.status if block_row["inline_text"] else block.status,
                     included_content_snapshot=block_row["content"],
                     source_data_snapshot_json=json.dumps(source_data, ensure_ascii=False, default=str)
                     if source_data
@@ -2440,7 +2524,34 @@ def snapshot_build_documents(
         )
         .all()
     )
+    contact_files = {
+        file.id: file for file in psmf_sources.annex_contact_documents(db, partner_id)
+    }
     snapshots: list[PSMFBuildDocument] = []
+    included = set()
+
+    def add_snapshot(attachment, version, annex_code, order):
+        if not version or version.is_deleted or not version.storage_path:
+            return
+        key = (attachment.id, version.id, annex_code)
+        if key in included:
+            return
+        included.add(key)
+        snapshot = PSMFBuildDocument(
+            build_id=build.id,
+            attachment_id=attachment.id,
+            document_version_id=version.id,
+            annex_code=annex_code,
+            inclusion_order=order,
+            document_title_snapshot=version.document_title or attachment.document_title or version.file_name,
+            version_label_snapshot=version.version_label,
+            file_name_snapshot=version.file_name,
+            checksum_sha256_snapshot=version.checksum_sha256,
+            page_count_snapshot=version.page_count,
+        )
+        db.add(snapshot)
+        snapshots.append(snapshot)
+
     for link in links:
         attachment = link.attachment
         if (
@@ -2452,23 +2563,21 @@ def snapshot_build_documents(
             continue
         if link.scope == "PARTNER_SPECIFIC" and link.partner_id != partner_id:
             continue
-        version = link.document_version or current_attachment_version(attachment)
-        if not version or version.is_deleted or not version.storage_path:
+        if (link.annex_code == psmf_sources.CONTACT_ANNEX
+                and attachment.related_object_type in psmf_sources.CONTACT_DOCUMENT_TYPES
+                and attachment.id not in contact_files):
             continue
-        snapshot = PSMFBuildDocument(
-            build_id=build.id,
-            attachment_id=attachment.id,
-            document_version_id=version.id,
-            annex_code=link.annex_code,
-            inclusion_order=link.inclusion_order,
-            document_title_snapshot=version.document_title or attachment.document_title or version.file_name,
-            version_label_snapshot=version.version_label,
-            file_name_snapshot=version.file_name,
-            checksum_sha256_snapshot=version.checksum_sha256,
-            page_count_snapshot=version.page_count,
-        )
-        db.add(snapshot)
-        snapshots.append(snapshot)
+        version = link.document_version or current_attachment_version(attachment)
+        add_snapshot(attachment, version, link.annex_code, link.inclusion_order)
+
+    for attachment in contact_files.values():
+        if not attachment.include_in_psmf or attachment.status in {"archived", "expired", "replaced"}:
+            continue
+        if any(not link.is_deleted and link.annex_code == psmf_sources.CONTACT_ANNEX
+               and link.partner_id in (None, partner_id) for link in attachment.psmf_links):
+            continue
+        add_snapshot(attachment, current_attachment_version(attachment),
+                     psmf_sources.CONTACT_ANNEX, attachment.inclusion_order)
     db.flush()
     return snapshots
 
@@ -2562,8 +2671,15 @@ def psmf_docx_document_xml(preview: dict[str, Any], build: PSMFPartnerBuild) -> 
         version = row["version"]
         body.append(docx_paragraph(f"{component.code}. {display_title(component)}", bold=True))
         body.append(docx_paragraph(f"Версия: {version.version if version else 'нет'}; статус: {PSMF_STATUS_LABELS.get(component.status, component.status)}"))
-        body.append(docx_paragraph(row["content"]))
+        body.extend(docx_content(row["content"]))
+        source = row.get("linked_source")
+        if source and source["rows"]:
+            body.append(docx_paragraph(source["title"], bold=True))
+            body.append(docx_table([source["headers"], *source["rows"]]))
         for block_row in row["blocks"]:
+            if block_row.get("inline_text"):
+                body.extend(docx_content(block_row["content"], split_plain_lines=True))
+                continue
             block = block_row["block"]
             block_version = block_row["version"]
             body.append(docx_paragraph(f"{block.title_ru}", bold=True))
@@ -2573,7 +2689,7 @@ def psmf_docx_document_xml(preview: dict[str, Any], build: PSMFPartnerBuild) -> 
                     f"версия: {block_version.version if block_version else 'нет'}"
                 )
             )
-            body.append(docx_paragraph(block_row["content"]))
+            body.extend(docx_content(block_row["content"]))
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
@@ -2587,6 +2703,55 @@ def docx_paragraph(text: object, *, bold: bool = False) -> str:
     if bold:
         run = f"<w:r><w:rPr><w:b/></w:rPr><w:t>{text_xml}</w:t></w:r>"
     return f"<w:p>{run}</w:p>"
+
+
+def docx_content(text: str, *, split_plain_lines: bool = False) -> list[str]:
+    if not psmf_text.is_formatted(text):
+        return [docx_paragraph(line) for line in (text.splitlines() if split_plain_lines else [text])]
+    output = []
+    for block in psmf_text.blocks(text):
+        if block.kind == "blank":
+            continue
+        if block.kind == "table":
+            output.append(docx_text_table(block.cells))
+            continue
+        paragraph_style = ""
+        runs = []
+        is_heading = block.kind == "heading"
+        if block.kind in {"bullet", "number"}:
+            marker = "•" if block.kind == "bullet" else f"{block.number}."
+            paragraph_style = '<w:pPr><w:tabs><w:tab w:val="left" w:pos="400"/></w:tabs><w:ind w:left="400" w:hanging="400"/></w:pPr>'
+            runs.append(f"<w:r><w:t>{marker}</w:t><w:tab/></w:r>")
+        elif is_heading:
+            paragraph_style = '<w:pPr><w:keepNext/><w:spacing w:before="120" w:after="60"/></w:pPr>'
+        runs.extend(docx_text_run(run, bold=is_heading, heading=is_heading) for run in block.runs)
+        output.append(f"<w:p>{paragraph_style}{''.join(runs)}</w:p>")
+    return output
+
+
+def docx_text_run(run: psmf_text.Run, *, bold: bool = False, heading: bool = False) -> str:
+    properties = ("<w:b/>" if run.bold or bold else "") + ("<w:i/>" if run.italic else "")
+    if heading:
+        properties += '<w:sz w:val="24"/>'
+    run_style = f"<w:rPr>{properties}</w:rPr>" if properties else ""
+    lines = (f'<w:t xml:space="preserve">{xml_escape(line)}</w:t>' for line in run.text.split("\n"))
+    return f"<w:r>{run_style}{'<w:br/>'.join(lines)}</w:r>"
+
+
+def docx_text_table(cells) -> str:
+    grid = '<w:tblGrid>' + '<w:gridCol/>' * len(cells[0]) + '</w:tblGrid>'
+    borders = "".join(f'<w:{side} w:val="single" w:sz="4"/>' for side in (
+        "top", "left", "bottom", "right", "insideH", "insideV",
+    ))
+    rows = []
+    for index, row in enumerate(cells):
+        header = "<w:trPr><w:tblHeader/></w:trPr>" if index == 0 else ""
+        word_cells = [
+            "<w:tc><w:p>" + "".join(docx_text_run(run, bold=index == 0) for run in cell) + "</w:p></w:tc>"
+            for cell in row
+        ]
+        rows.append(f"<w:tr>{header}{''.join(word_cells)}</w:tr>")
+    return f"<w:tbl><w:tblPr><w:tblBorders>{borders}</w:tblBorders></w:tblPr>{grid}{''.join(rows)}</w:tbl>"
 
 
 def docx_page_break() -> str:
@@ -2730,22 +2895,35 @@ def render_partner_psmf_html(preview: dict[str, Any]) -> str:
         component = row["component"]
         version = row["version"]
         block_html = "\n".join(
+            f"<div class=\"component-text\">{psmf_text.render_html(block_row['content'])}</div>"
+            if block_row.get("inline_text") else
             (
                 "<article>"
                 f"<h3>{html_escape(block_row['block'].title_ru)}</h3>"
                 f"<p><strong>Тип:</strong> {html_escape(PSMF_BLOCK_TYPE_LABELS.get(block_row['block'].block_type, block_row['block'].block_type))}</p>"
-                f"<div class=\"component-text\">{html_escape(block_row['content'])}</div>"
+                f"<div class=\"component-text\">{psmf_text.render_html(block_row['content'])}</div>"
                 "</article>"
             )
             for block_row in row["blocks"]
         )
+        source = row.get("linked_source")
+        source_html = ""
+        if source and source["rows"]:
+            header = "".join(f"<th>{html_escape(value)}</th>" for value in source["headers"])
+            data = "".join(
+                "<tr>" + "".join(f"<td>{html_escape(str(value))}</td>" for value in values) + "</tr>"
+                for values in source["rows"]
+            )
+            source_html = (f"<h3>{html_escape(source['title'])}</h3>"
+                           f'<table class="psmf-formatted-table"><thead><tr>{header}</tr></thead>'
+                           f"<tbody>{data}</tbody></table>")
         section_html.append(
             "<section>"
             f"<h2>{html_escape(component.code)}. {html_escape(display_title(component))}</h2>"
             f"<p><strong>Версия:</strong> {html_escape(version.version if version else 'нет')}; "
             f"<strong>Статус:</strong> {html_escape(PSMF_STATUS_LABELS.get(component.status, component.status))}</p>"
-            f"<div class=\"component-text\">{html_escape(row['content'])}</div>"
-            f"{block_html}"
+            f"<div class=\"component-text\">{psmf_text.render_html(row['content'])}</div>"
+            f"{block_html}{source_html}"
             "</section>"
         )
     warnings_block = (
@@ -2765,6 +2943,9 @@ def render_partner_psmf_html(preview: dict[str, Any]) -> str:
         section {{ border-top: 1px solid #d8d9db; padding: 18px 0; }}
         article {{ margin: 12px 0; padding: 12px; border: 1px solid #d8d9db; }}
         .component-text {{ white-space: pre-wrap; }}
+        .psmf-formatted-text {{ white-space: normal; overflow-wrap: anywhere; }}
+        .psmf-formatted-table {{ margin: .65rem 0; border-collapse: collapse; }}
+        .psmf-formatted-table th, .psmf-formatted-table td {{ border: 1px solid #d8d9db; padding: .3rem .5rem; vertical-align: top; }}
     </style>
 </head>
 <body>

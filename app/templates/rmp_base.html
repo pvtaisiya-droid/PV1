@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ _('RMP') }} — {{ _('PV System') }}{% endblock %}
+{% block body_class %}rmp-page{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='rmp.css') }}?v=1">
+<div class="rmp-workspace">
+    {% block rmp_heading %}{% endblock %}
+    {% if message or validation %}
+    <div role="{{ 'alert' if validation else 'status' }}" class="alert {{ 'alert-warning' if validation else 'alert-success' }} py-2 mb-0">{{ _(validation or message) }}</div>
+    {% endif %}
+    {% block rmp_body %}{% endblock %}
+</div>
+{% endblock %}

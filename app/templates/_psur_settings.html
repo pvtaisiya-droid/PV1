@@ -1,0 +1,35 @@
+<section class="surface mb-3" id="report-settings">
+    <h2 class="h5">Сведения о плане и архиве</h2>
+    <p>Состав · {{ {'confirmed':'подтверждён', 'reconstructed':'восстановлен по справочникам и требует проверки', 'unknown':'не установлен'}[provenance] }}</p>
+    {% if scope %}
+    <ul>{% for item in scope %}<li>{{ item.product_name }}{% if item.registration %} · {{ item.registration }}{% endif %}{% if item.form %} · {{ item.form }}{% endif %}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if has_permission('edit') %}
+    <form method="post" action="{{ base }}/settings" class="row g-2">
+        {% include "_psur_tokens.html" %}
+        <div class="col-md-3">
+            <label for="psur-official-number">Официальный номер ПООБ</label>
+            <input class="form-control form-control-sm" id="psur-official-number" name="official_number" value="{{ report.official_number or '' }}" maxlength="70">
+            {% if suggested_number %}
+            <small class="d-block mt-1">Следующий после последнего известного — № {{ suggested_number }}.</small>
+            <button type="button" class="btn btn-link btn-sm p-0" data-psur-suggest-number="{{ suggested_number }}">Подставить № {{ suggested_number }}</button>
+            {% endif %}
+        </div>
+        {% if not report.official_number and report.status not in ('accepted', 'archived') %}
+        <div class="col-md-3 d-flex align-items-end"><label class="form-check">
+            <input class="form-check-input" type="checkbox" name="confirm_official_number" value="true"> Подтверждаю номер ПООБ
+        </label></div>
+        {% endif %}
+        <label class="col-md-3">Номера архивных версий <input class="form-control form-control-sm" name="recorded_versions" value="{{ report.recorded_versions|join(', ') }}" maxlength="150"></label>
+        <label class="col-md-3">Ответственный <select class="form-select form-select-sm" name="responsible_id"><option value="">—</option>{% for user in users %}<option value="{{ user.id }}" {{ 'selected' if user.id == report.plan.responsible_user_id }}>{{ user.full_name }}</option>{% endfor %}</select></label>
+        <label class="col-md-3">Согласующий <select class="form-select form-select-sm" name="reviewer_id"><option value="">—</option>{% for user in users %}<option value="{{ user.id }}" {{ 'selected' if user.id == report.plan.reviewer_user_id }}>{{ user.full_name }}</option>{% endfor %}</select></label>
+        <label class="col-md-3">Внутренний срок <input class="form-control form-control-sm" name="internal_due" type="date" value="{{ report.plan.due_date_internal or '' }}"></label>
+        <label class="col-md-5">Документ-основание графика <select class="form-select form-select-sm" name="schedule_document_id"><option value="">—</option>{% for doc in materials if doc.file_path %}<option value="{{ doc.id }}" {{ 'selected' if doc.id == report.schedule_document_id }}>{{ doc.file_name }}</option>{% endfor %}</select></label>
+        <label class="col-md-4">Причина изменения <input class="form-control form-control-sm" name="reason" maxlength="1000" required></label>
+        {% if provenance == 'reconstructed' %}
+        <div class="col-12"><label class="form-check"><input class="form-check-input" type="checkbox" name="confirm_scope" value="true">Подтвердить показанный состав</label></div>
+        {% endif %}
+        <div class="col-12"><button class="btn btn-primary btn-sm">Сохранить изменения</button></div>
+    </form>
+    {% endif %}
+</section>

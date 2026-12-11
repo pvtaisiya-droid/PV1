@@ -1,0 +1,81 @@
+{% extends "rmp_base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% from "_rmp_fields.html" import select, field, badge with context %}
+{% block rmp_heading %}
+<header class="rmp-heading">
+    <h1>{{ _('План управления рисками') }}</h1>
+    {% if section == 'register' and can_create %}<a class="btn btn-primary btn-sm" href="/rmp/new">{{ _('Новый ПУР') }}</a>{% endif %}
+</header>
+<nav class="rmp-tabs" aria-label="{{ _('Разделы ПУР') }}">
+    {% for key, name in pages.items() %}
+    <a href="/rmp?section={{ key }}" {% if section == key %}aria-current="page"{% endif %}>{{ _(name) }}</a>
+    {% endfor %}
+</nav>
+{% endblock %}
+{% block rmp_body %}
+<form class="rmp-panel rmp-inline" method="get" action="/rmp">
+    <input type="hidden" name="section" value="{{ section }}">
+    {{ field('Поиск', 'q', q, 'search') }}
+    {{ partner_picker(holders, 'rmp-filter-holder', 'holder', _('Держатель РУ'), _('Все держатели'), holder, compact=true, remember=true) }}
+    {% set states = rmp.STATUSES if section == 'register' else (plan_states if section == 'plan' else activity_states) %}
+    {{ select('Статус', 'state', states.items(), state, 'Все статусы') }}
+    <button class="btn btn-outline-primary btn-sm" type="submit">{{ _('Применить') }}</button>
+    {% if q or holder or state %}<a href="/rmp?section={{ section }}" class="btn btn-link btn-sm">{{ _('Сбросить') }}</a>{% endif %}
+</form>
+<section class="rmp-panel rmp-list">
+{% if entries %}
+<div class="table-responsive" tabindex="0" role="region" aria-label="{{ _(pages[section]) }}">
+    <table class="table table-sm align-middle mb-0">
+    {% if section == 'register' %}
+        <thead><tr><th>{{ _('МНН и держатель РУ') }}</th><th>{{ _('Препараты последней версии') }}</th>
+            <th>{{ _('Действующие версии по странам') }}</th><th>{{ _('Версии в работе') }}</th></tr></thead>
+        <tbody>
+        {% for card, active, drafts in entries %}
+            <tr>
+                <td><a class="rmp-record" href="{{ card_url(card) }}">{{ card.inn }}</a><small>{{ card.holder_name }}</small></td>
+                <td>{{ card.details.versions[-1].scope|map(attribute='name')|unique|join(', ') }}</td>
+                <td>
+                    {% for country, version in active.items() %}
+                        <div>{{ _(rmp.COUNTRIES[country]) }} · <a href="{{ card_url(card, version) }}">{{ version.number }}</a></div>
+                    {% else %}—{% endfor %}
+                </td>
+                <td>
+                    {% for version in drafts %}
+                        {% set stage = rmp.status(version) %}
+                        <div class="rmp-line"><a href="{{ card_url(card, version) }}">{{ version.number }}</a>{{ badge(rmp.STATUSES[stage], stage) }}</div>
+                    {% else %}—{% endfor %}
+                </td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    {% else %}
+        <thead><tr><th>{{ _('ПУР') }}</th><th>{{ _('Основание и источник' if section == 'plan' else 'Мероприятие') }}</th>
+            <th>{{ _('Срок') }}</th><th>{{ _('Ответственный') }}</th><th>{{ _('Статус') }}</th><th>{{ _('Версия') }}</th></tr></thead>
+        <tbody>
+        {% for card, item, version in entries %}
+            {% set stage = rmp.plan_status(item) if section == 'plan' else activity_status(item) %}
+            <tr>
+                <td><a class="rmp-record" href="{{ card_url(card, version) }}">{{ card.inn }}</a><small>{{ card.holder_name }}</small></td>
+                <td>
+                    {% if section == 'plan' %}
+                        {% if can_edit %}<a href="{{ card_url(card, version, 'plan') }}&amp;task={{ item.id }}">{{ item.reason }}</a>{% else %}{{ item.reason }}{% endif %}
+                        <small>{{ item.source }}</small>
+                        {% if can_edit and not version %}<a class="rmp-minor-link" href="{{ card_url(card, none, 'new_version') }}&amp;task={{ item.id }}">{{ _('Создать версию по задаче') }}</a>{% endif %}
+                    {% else %}
+                        <a href="{{ card_url(card, version, 'activities') }}#activity-{{ item.id }}">{{ item.title }}</a><small>{{ _(rmp.ACTIVITY_TYPES[item.kind]) }}</small>
+                    {% endif %}
+                </td>
+                <td>{{ rmp_date(item.due) }}</td><td>{{ item.owner.name }}</td><td>{{ badge(states[stage], stage) }}</td>
+                <td>{% if version %}<a href="{{ card_url(card, version) }}">{{ version.number }}</a>{% else %}—{% endif %}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    {% endif %}
+    </table>
+</div>
+{% else %}
+<p class="rmp-empty">{{ _('По этим фильтрам записей нет.' if q or holder or state else
+    ('В реестре пока нет ПУР.' if section == 'register' else ('Задач обновления пока нет.' if section == 'plan' else 'Мероприятий пока нет.'))) }}</p>
+{% endif %}
+</section>
+{% endblock %}

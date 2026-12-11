@@ -1,11 +1,14 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app import crud
+from app.case_numbering import business_timezone
 from app.database import get_db
+from app.models import Task
+from app.plan_events import display_deadline, period_start
 from app.templating import templates
 
 
@@ -29,23 +32,35 @@ PLAN_FILTERS = {
     "quarter": "Квартал",
     "halfyear": "Полугодие",
     "year": "Год",
-    "ad_hoc": "Внепланово",
 }
 
-PERIOD_FILTERS = {"today", "week", "month", "quarter", "halfyear", "year"}
-DONE_STATUSES = {"Выполнено", "Закрыто"}
+CLOSED_TASK_STATUSES = {"completed", "cancelled", "выполнено", "закрыто"}
+TASK_MODULES = {
+    "Case": "ИСНР",
+    "Partner": "Партнёры",
+    "PSUR": "ПООБ",
+    "PartnerReconciliation": "Сверки",
+}
 
 
 @router.get("/", response_class=HTMLResponse)
 @router.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request, plan_filter: str = "week", db: Session = Depends(get_db)):
-    today = date.today()
-    week_start = today - timedelta(days=today.weekday())
-    week_end = week_start + timedelta(days=6)
+def dashboard(
+    request: Request, plan_filter: str = "week", saved_event: str | None = None,
+    db: Session = Depends(get_db),
+):
+    today = datetime.now(business_timezone()).date()
     selected_filter = plan_filter if plan_filter in PLAN_FILTERS else "week"
-    plan_tasks = build_plan_tasks(today)
-    visible_tasks = [task for task in plan_tasks if task_matches_filter(task, selected_filter, today)]
-    new_messages = dashboard_new_safety_messages(db, today)
+    plan_tasks = []
+    event_saved = False
+    for task in crud.list_tasks(db):
+        matches = task_matches_filter(task, selected_filter, today)
+        is_saved_event = task.id == saved_event and bool(task.plan_event_type)
+        if matches or is_saved_event:
+            row = prepare_plan_task(task, today)
+            row["outside_filter"] = not matches
+            plan_tasks.append(row)
+        event_saved = event_saved or is_saved_event
     return templates.TemplateResponse(
         request,
         "dashboard.html",
@@ -56,16 +71,9 @@ def dashboard(request: Request, plan_filter: str = "week", db: Session = Depends
             "today_display": format_date(today),
             "plan_filters": PLAN_FILTERS,
             "selected_filter": selected_filter,
-            "plan_tasks": [prepare_plan_task(task, today) for task in visible_tasks],
-            "filter_cards": {
-                "overdue": count_tasks(plan_tasks, "overdue", today),
-                "today": count_tasks(plan_tasks, "today", today),
-                "week": count_tasks(plan_tasks, "week", today),
-                "messages": len(new_messages),
-            },
-            "new_messages": new_messages,
-            "week_start": week_start,
-            "week_end": week_end,
+            "plan_tasks": plan_tasks,
+            "event_saved": event_saved,
+            "message": request.query_params.get("message"),
         },
     )
 
@@ -77,6 +85,8 @@ def checklist_index(request: Request):
 
 @router.get("/checklists/{scenario}", response_class=HTMLResponse)
 def checklist_scenario(request: Request, scenario: str):
+    if scenario == "new-product":
+        return RedirectResponse("/products/new", status_code=303)
     return render_checklist_placeholder(request, CHECKLIST_PAGES.get(scenario, "Сценарий"))
 
 
@@ -92,171 +102,53 @@ def render_checklist_placeholder(request: Request, title: str):
     )
 
 
-def build_plan_tasks(today: date) -> list[dict[str, object]]:
-    week_start = today - timedelta(days=today.weekday())
-    weekend_date = week_start + timedelta(days=5)
-    return [
-        {
-            "due_date": today - timedelta(days=1),
-            "title": "Проверить просроченный ответ партнёра",
-            "plan": "День",
-            "module": "ИСНР",
-            "object": "ICSR-2026-000",
-            "status": "Ожидает ответа",
-            "url": "/cases",
-        },
-        {
-            "due_date": today,
-            "title": "Провести триаж",
-            "plan": "День",
-            "module": "Сообщения",
-            "object": "Сообщение #1",
-            "status": "Новое",
-            "url": "/incoming-requests",
-        },
-        {
-            "due_date": today + timedelta(days=1),
-            "title": "Ответить партнёру",
-            "plan": "День",
-            "module": "ИСНР",
-            "object": "ICSR-2026-001",
-            "status": "В работе",
-            "url": "/cases",
-        },
-        {
-            "due_date": weekend_date,
-            "title": "Подготовить внеплановую проверку",
-            "plan": "Внепланово",
-            "module": "Задачи",
-            "object": "ad_hoc-001",
-            "status": "Требует проверки",
-            "url": "/tasks",
-        },
-        {
-            "due_date": date(today.year, today.month, min(28, max(today.day, 1))),
-            "title": "Провести сверку",
-            "plan": "Месяц",
-            "module": "Сверки",
-            "object": "Partner A",
-            "status": "Не начато",
-            "url": "/partner-reconciliation",
-        },
-        {
-            "due_date": date(today.year, 7 if today.month <= 6 else 10, 15),
-            "title": "Литературный поиск",
-            "plan": "Квартал",
-            "module": "Лит. мониторинг",
-            "object": "Product X",
-            "status": "Запланировано",
-            "url": "/literature-monitoring",
-        },
-        {
-            "due_date": date(today.year, 9 if today.month <= 6 else 12, 30),
-            "title": "Проверить договор",
-            "plan": "Полугодие",
-            "module": "Договоры",
-            "object": "Partner B",
-            "status": "Запланировано",
-            "url": "/contracts",
-        },
-        {
-            "due_date": date(today.year, 12, 31),
-            "title": "Пересмотр МФСФ",
-            "plan": "Год",
-            "module": "МФСФ",
-            "object": "Общий МФСФ",
-            "status": "Запланировано",
-            "url": "/psmf",
-        },
-        {
-            "due_date": today - timedelta(days=2),
-            "title": "Закрытая сверка",
-            "plan": "Неделя",
-            "module": "Сверки",
-            "object": "Partner C",
-            "status": "Закрыто",
-            "url": "/partner-reconciliation",
-        },
-    ]
-
-
-def prepare_plan_task(task: dict[str, object], today: date) -> dict[str, object]:
-    due_date = task["due_date"]
-    status = str(task["status"])
+def prepare_plan_task(task: Task, today: date) -> dict[str, object]:
+    due_date = task.due_date
+    is_done = task.status.strip().lower() in CLOSED_TASK_STATUSES
     return {
-        **task,
-        "due_display": format_date(due_date),
-        "is_overdue": is_overdue_task(task, today),
-        "is_today": due_date == today,
-        "is_weekend": due_date.weekday() >= 5,
-        "is_done": status in DONE_STATUSES,
+        "id": task.id,
+        "title": task.title,
+        "due_date": due_date,
+        "due_display": display_deadline(due_date, task.due_precision),
+        "due_approximate": bool(task.due_precision),
+        "responsible": task.responsible_person
+        or (task.assigned_to.full_name or task.assigned_to.email if task.assigned_to else None),
+        "module": "Аудиты и инспекции" if task.plan_event_type else TASK_MODULES.get(
+            task.related_entity_type, task.related_entity_type
+        ),
+        "status": task.status,
+        "is_overdue": due_date < today and not is_done,
+        "is_today": not task.due_precision and due_date == today,
+        "is_weekend": not task.due_precision and due_date.weekday() >= 5,
+        "is_done": is_done,
     }
 
 
-def count_tasks(tasks: list[dict[str, object]], filter_key: str, today: date) -> int:
-    return sum(1 for task in tasks if task_matches_filter(task, filter_key, today))
-
-
-def task_matches_filter(task: dict[str, object], filter_key: str, today: date) -> bool:
-    due_date = task["due_date"]
-    include_overdue = filter_key in PERIOD_FILTERS and is_overdue_task(task, today)
+def task_matches_filter(task: Task, filter_key: str, today: date) -> bool:
+    due_date = task.due_date
+    if due_date is None or filter_key not in PLAN_FILTERS:
+        return False
+    if due_date < today and task.status.strip().lower() not in CLOSED_TASK_STATUSES:
+        return True
     if filter_key == "overdue":
-        return is_overdue_task(task, today)
+        return False
+    if task.due_precision and filter_key in {"today", "week"}:
+        return False
     if filter_key == "today":
-        return include_overdue or due_date == today
+        return due_date == today
     if filter_key == "week":
         week_start = today - timedelta(days=today.weekday())
-        return include_overdue or week_start <= due_date <= week_start + timedelta(days=6)
+        return week_start <= due_date <= week_start + timedelta(days=6)
     if filter_key == "month":
-        return include_overdue or due_date.year == today.year and due_date.month == today.month
+        return period_start(due_date, task.due_precision).replace(day=1) <= today.replace(day=1) <= due_date
     if filter_key == "quarter":
-        return include_overdue or (
+        return (
             due_date.year == today.year
             and (due_date.month - 1) // 3 == (today.month - 1) // 3
         )
     if filter_key == "halfyear":
-        return include_overdue or (
-            due_date.year == today.year and (due_date.month <= 6) == (today.month <= 6)
-        )
-    if filter_key == "year":
-        return include_overdue or due_date.year == today.year
-    if filter_key == "ad_hoc":
-        return str(task["plan"]).lower() in {"внепланово", "ad_hoc"}
-    return True
-
-
-def is_overdue_task(task: dict[str, object], today: date) -> bool:
-    due_date = task["due_date"]
-    status = str(task["status"])
-    return due_date < today and status not in DONE_STATUSES
-
-
-def dashboard_new_safety_messages(db: Session, today: date) -> list[dict[str, str]]:
-    messages = []
-    for row in crud.list_incoming_requests(db):
-        if row.triage_status not in {"not_started", "in_progress"}:
-            continue
-        subject = (
-            row.partner.partner_name
-            if row.partner
-            else row.product.product_name
-            if row.product
-            else row.active_substance
-            or row.source_name
-            or row.message_number
-            or "Без объекта"
-        )
-        source = row.source_name or row.source_type or row.channel or "Источник не указан"
-        messages.append(
-            {
-                "date": format_date(row.received_date or today),
-                "source": source,
-                "subject": subject,
-                "status": "требуется триаж",
-                "url": f"/incoming-requests?search={row.message_number or ''}",
-            }
-        )
-    return messages
+        return due_date.year == today.year and (due_date.month <= 6) == (today.month <= 6)
+    return due_date.year == today.year
 
 
 def format_date(value: date) -> str:

@@ -1,0 +1,28 @@
+{% from "_dra_select.html" import dra_label with context %}
+{% macro card_header(report, holder, inn, day, period, stage, report_label, current, suggested_number=none) %}
+{% set base = '/psur/reports/' ~ report.number %}
+<nav class="mb-3 small" aria-label="Путь к отчёту">
+    <a href="/psur{% if holder %}?holder={{ holder.id|urlencode }}{% endif %}">План ПООБ</a>
+    {% if holder %}<span class="text-secondary"> / {{ dra_label(holder) }}</span>{% endif %}
+</nav>
+<header class="psur-card-head mb-3">
+    <div>
+        <h1 class="h3 mb-1">{{ report_label(report) }} · {{ period(report) }}</h1>
+        <div>{{ inn }}{% if holder %} · {{ dra_label(holder) }}{% endif %}</div>
+        <div class="d-flex flex-wrap gap-2 mt-2 align-items-center">
+            <span class="psur-stage" data-stage="{{ report.status }}">{{ stage(report.status) }}</span>
+            {% if suggested_number %}<span class="text-secondary small">Предлагаемый номер · № {{ suggested_number }}</span>{% endif %}
+            {% if report.latest and report.latest.document %}<span class="text-secondary small">Версия {{ report.latest.number }}</span>{% endif %}
+            {% if report.plan.due_date_submission %}<span class="text-secondary small">Плановая подача · {{ day(report.plan.due_date_submission) }}</span>{% endif %}
+        </div>
+    </div>
+    {% if holder %}
+    <a class="btn btn-outline-secondary btn-sm" href="/psur?holder={{ holder.id|urlencode }}&amp;substance={{ report.plan.active_substance_id|urlencode }}&amp;expand=true">Все периоды по МНН</a>
+    {% endif %}
+</header>
+<nav class="nav nav-tabs psur-card-tabs mb-3" aria-label="Вкладки карточки ПООБ">
+    {% for id, label in [('overview', 'Общие сведения'), ('preparation', 'Подготовка'), ('versions', 'Версии и согласование'), ('filings', 'Подачи и решения'), ('history', 'История')] %}
+    <a class="nav-link{{ ' active' if id == current }}" data-psur-tab="{{ id }}" href="{{ base }}{% if id != 'overview' %}?tab={{ id }}{% endif %}"{% if id == current %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+</nav>
+{% endmacro %}

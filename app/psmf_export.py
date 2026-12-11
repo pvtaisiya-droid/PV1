@@ -31,6 +31,8 @@ from reportlab.platypus import (
 from reportlab.platypus.tableofcontents import TableOfContents
 from sqlalchemy.orm import Session
 
+from app import psmf_text
+from app.psmf_sources import CONTACT_ANNEX, CONTRACT_ANNEX
 from app.models import Attachment, DocumentVersion, PSMFBuildDocument
 
 
@@ -332,7 +334,8 @@ def build_psmf_pdf_package(
         content=merge_pdf_artifacts((main, *common_artifacts, *partner_artifacts)),
     )
     archive_name = f"Комплект_МФСФ_{partner_name}_{date_stamp}_в.{safe_filename(build_version)}.zip"
-    archive = build_package_archive(main, common_artifacts, partner_artifacts, full)
+    originals = contact_originals(db, build_id) if db is not None and build_id else []
+    archive = build_package_archive(main, common_artifacts, partner_artifacts, full, originals)
     return PSMFPdfPackage(
         main=main,
         common_annexes=common_artifacts,
@@ -373,12 +376,16 @@ def partition_preview_rows(
                     partner_specific=False,
                 )
             )
-        if partner_blocks or component.scope == "PARTNER_SPECIFIC":
+        source = row.get("linked_source")
+        if partner_blocks or component.scope == "PARTNER_SPECIFIC" or (source and source["rows"]):
+            code = partner_annex_code(component.code, partner_blocks)
+            if component.code == CONTRACT_ANNEX and source and source["rows"]:
+                code = PARTNER_ANNEX_CODES["B-3-PARTNER-CONTRACTS"]
             partner_entries.append(
                 AnnexEntry(
                     row=row,
                     blocks=partner_blocks,
-                    code=partner_annex_code(component.code, partner_blocks),
+                    code=code,
                     partner_specific=True,
                 )
             )
@@ -393,7 +400,7 @@ def is_partner_block(block: Any) -> bool:
 
 
 def is_empty_export_text(value: str | None) -> bool:
-    return " ".join((value or "").split()) in {" ".join(item.split()) for item in EMPTY_EXPORT_TEXTS}
+    return " ".join(psmf_text.plain_text(value).split()) in {" ".join(item.split()) for item in EMPTY_EXPORT_TEXTS}
 
 
 def partner_annex_code(component_code: str, blocks: Iterable[dict[str, Any]]) -> str:
@@ -475,12 +482,13 @@ def build_main_pdf(
         story.append(Paragraph(escape(heading), style))
         add_text_content(story, row.get("content"), styles)
         for block_row in row["blocks"]:
-            story.append(
-                Paragraph(
-                    escape(render_block_title(block_row["block"], partner.partner_name)),
-                    styles["heading_3"],
+            if not block_row.get("inline_text"):
+                story.append(
+                    Paragraph(
+                        escape(render_block_title(block_row["block"], partner.partner_name)),
+                        styles["heading_3"],
+                    )
                 )
-            )
             add_block_content(story, block_row, styles)
 
     story.extend([PageBreak(), Paragraph("9. ПРИЛОЖЕНИЯ К МФСФ", styles["heading_1"])])
@@ -549,6 +557,10 @@ def build_annex_artifact(
     for block_row in entry.blocks:
         add_block_content(story, block_row, styles)
         story.append(Spacer(1, 3 * mm))
+    source = entry.row.get("linked_source")
+    if entry.partner_specific and source and source["rows"]:
+        story.append(Paragraph(escape(source["title"]), styles["heading_3"]))
+        story.append(source_table(source, styles))
     story.extend([Spacer(1, 7 * mm), annex_signature_table(styles)])
     document.multiBuild(story, canvasmaker=NumberedCanvas)
 
@@ -654,6 +666,28 @@ def resolve_document_path(storage_path: str | None) -> Path | None:
 
 
 def add_text_content(story: list[Any], content: str | None, styles: dict[str, ParagraphStyle]) -> None:
+    if psmf_text.is_formatted(content):
+        for block in psmf_text.blocks(content):
+            if block.kind == "blank":
+                continue
+            if block.kind == "table":
+                headers = ["".join(run.text for run in cell) for cell in block.cells[0]]
+                data = [
+                    [Paragraph(psmf_text.inline_html(cell, bold_tag="b", italic_tag="i"),
+                               styles["table_header" if index == 0 else "table_cell"]) for cell in row]
+                    for index, row in enumerate(block.cells)
+                ]
+                story.append(format_source_table(headers, data, split_in_row=True))
+                continue
+            text = psmf_text.inline_html(block.runs, bold_tag="b", italic_tag="i").replace("\n", "<br/>")
+            if block.kind == "heading":
+                story.append(Paragraph(f"<b>{text}</b>", styles["text_heading"]))
+            elif block.kind in {"bullet", "number"}:
+                marker = "•" if block.kind == "bullet" else f"{block.number}."
+                story.append(Paragraph(text, styles["text_list"], bulletText=marker))
+            else:
+                story.append(Paragraph(text, styles["body"]))
+        return
     text = (content or "").strip()
     if not text:
         return
@@ -676,8 +710,12 @@ def source_table(source_data: dict[str, Any], styles: dict[str, ParagraphStyle])
     data = [[Paragraph(escape(str(value or "")), styles["table_header"]) for value in headers]]
     for row in rows:
         data.append([Paragraph(escape(str(value or "")), styles["table_cell"]) for value in row])
+    return format_source_table(headers, data)
+
+
+def format_source_table(headers: list[Any], data: list[list[Paragraph]], *, split_in_row: bool = False) -> Table:
     widths = proportional_widths(headers, CONTENT_WIDTH)
-    table = Table(data, colWidths=widths, repeatRows=1, hAlign="LEFT")
+    table = Table(data, colWidths=widths, repeatRows=1, hAlign="LEFT", splitInRow=split_in_row)
     table.setStyle(
         TableStyle(
             [
@@ -952,23 +990,41 @@ def build_styles(regular_font: str, bold_font: str) -> dict[str, ParagraphStyle]
     }
     styles["heading_1"].toc_level = 0
     styles["heading_2"].toc_level = 1
+    styles["text_heading"] = ParagraphStyle(
+        "PSMFTextHeading", parent=styles["body"], fontSize=10.5, leading=14,
+        alignment=TA_LEFT, spaceBefore=4, keepWithNext=True,
+    )
+    styles["text_list"] = ParagraphStyle(
+        "PSMFTextList", parent=styles["body"], leftIndent=25, bulletIndent=5, spaceAfter=2,
+    )
     return styles
 
 
 def register_fonts() -> tuple[str, str]:
     regular_name = "PSMFTimes"
     bold_name = "PSMFTimesBold"
-    if regular_name in pdfmetrics.getRegisteredFontNames():
-        return regular_name, bold_name
     font_dir = Path("C:/Windows/Fonts")
     candidates = [
-        (font_dir / "times.ttf", font_dir / "timesbd.ttf"),
-        (font_dir / "arial.ttf", font_dir / "arialbd.ttf"),
+        ("times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf"),
+        ("arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"),
     ]
-    for regular_path, bold_path in candidates:
+    registered = set(pdfmetrics.getRegisteredFontNames())
+    for files in candidates:
+        regular_path, bold_path, italic_path, combined_path = (font_dir / name for name in files)
         if regular_path.exists() and bold_path.exists():
-            pdfmetrics.registerFont(TTFont(regular_name, str(regular_path)))
-            pdfmetrics.registerFont(TTFont(bold_name, str(bold_path)))
+            italic_name = "PSMFTimesItalic" if italic_path.exists() else regular_name
+            combined_name = "PSMFTimesBoldItalic" if combined_path.exists() else bold_name
+            for name, path in (
+                (regular_name, regular_path), (bold_name, bold_path),
+                (italic_name, italic_path), (combined_name, combined_path),
+            ):
+                if name not in registered:
+                    pdfmetrics.registerFont(TTFont(name, str(path)))
+                    registered.add(name)
+            pdfmetrics.registerFontFamily(
+                regular_name, normal=regular_name, bold=bold_name,
+                italic=italic_name, boldItalic=combined_name,
+            )
             return regular_name, bold_name
     return "Helvetica", "Helvetica-Bold"
 
@@ -1005,11 +1061,36 @@ def merge_pdf_bytes(parts: Iterable[bytes]) -> bytes:
     return output.getvalue()
 
 
+def contact_originals(db, build_id):
+    snapshots = (
+        db.query(PSMFBuildDocument)
+        .join(PSMFBuildDocument.document_version)
+        .filter(
+            PSMFBuildDocument.build_id == build_id,
+            PSMFBuildDocument.annex_code == CONTACT_ANNEX,
+            PSMFBuildDocument.is_deleted.is_(False),
+            DocumentVersion.is_deleted.is_(False),
+        )
+        .order_by(PSMFBuildDocument.inclusion_order, PSMFBuildDocument.id)
+        .all()
+    )
+    files = []
+    for snapshot in snapshots:
+        filename = snapshot.file_name_snapshot
+        if Path(filename).suffix.lower() == ".pdf":
+            continue
+        path = resolve_document_path(snapshot.document_version.storage_path)
+        if path and path.is_file():
+            files.append((f"{len(files) + 1:02d}-{safe_filename(filename)}", path))
+    return files
+
+
 def build_package_archive(
     main: PdfArtifact,
     common_annexes: Iterable[PdfArtifact],
     partner_annexes: Iterable[PdfArtifact],
     full: PdfArtifact,
+    contact_files: Iterable[tuple[str, Path]] = (),
 ) -> bytes:
     output = BytesIO()
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
@@ -1018,6 +1099,8 @@ def build_package_archive(
             archive.writestr(f"2. Общие приложения/{artifact.name}", artifact.content)
         for artifact in partner_annexes:
             archive.writestr(f"3. Приложения Партнера/{artifact.name}", artifact.content)
+        for name, path in contact_files:
+            archive.write(path, f"3. Приложения Партнера/А-3/{name}")
         archive.writestr(full.name, full.content)
     return output.getvalue()
 

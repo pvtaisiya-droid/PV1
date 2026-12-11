@@ -1,0 +1,77 @@
+{% set can_edit_icsr = reactions_editable and (has_permission('edit') or has_permission('icsr_workflow')) %}
+<section class="surface icsr-card">
+    <div class="icsr-card-heading">
+        <h2>Запросы дополнительной информации</h2>
+        {% if can_edit_icsr %}<button class="btn btn-primary btn-sm" type="button" data-icsr-dialog="icsr-new-request">Новый запрос</button>{% endif %}
+    </div>
+    {% if can_edit_icsr %}
+    <dialog class="icsr-dialog" id="icsr-new-request" aria-labelledby="icsr-request-heading">
+        <div class="icsr-dialog-heading">
+            <h2 id="icsr-request-heading">Новый запрос уточнений</h2>
+            <form method="dialog"><button class="btn icsr-button btn-sm" aria-label="Закрыть">×</button></form>
+        </div>
+        <form class="icsr-dialog-content row g-3 m-0" method="post" action="/cases/{{ case.id }}/clarifications">
+            <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+            <input type="hidden" name="expected_version" value="{{ case.version }}">
+            <label class="col-md-6">Получатель<input class="form-control" name="recipient" maxlength="255" required></label>
+            <label class="col-md-3">Дата запроса<input class="form-control" name="sent_on" type="date" required></label>
+            <label class="col-md-3">Срок ответа<input class="form-control" name="due_on" type="date"></label>
+            <label class="col-12">Какие сведения запросили<textarea class="form-control" name="question" rows="3" maxlength="10000" required></textarea></label>
+            <div class="col-12"><button class="btn btn-primary btn-sm" type="submit">Сохранить запрос</button></div>
+        </form>
+    </dialog>
+    {% endif %}
+    <div class="icsr-card-body">
+    {% for entry in icsr_requests %}
+    <details class="border-top py-2">
+        <summary>
+            <span class="fw-semibold">{{ entry.question }}</span>
+            <span class="text-secondary small">{{ entry.sent_on }} · {{ entry.recipient }}</span>
+            <span class="status-pill {{ 'pv-status-warning' if entry.status in ['waiting', 'partial'] else 'pv-status-success' }}">{{ icsr_request_statuses[entry.status] }}</span>
+        </summary>
+        <div class="mt-2">
+            <p class="small text-secondary mb-2">Срок ответа {{ entry.due_on or 'не установлен' }}</p>
+            {% if entry.attempts %}
+            <h3 class="h6">Повторные обращения</h3>
+            <ul>{% for attempt in entry.attempts %}<li>{{ attempt.date }} · {{ attempt.note }}</li>{% endfor %}</ul>
+            {% endif %}
+            {% if entry.replies %}
+            <h3 class="h6">Полученные ответы</h3>
+            <ul>
+                {% for reply in entry.replies if not reply.followup.is_deleted %}
+                <li><a href="?tab=followup&amp;follow=messages#followup-{{ reply.followup.id }}" data-case-open-tab="followup" data-case-open-view="messages">Повторное №{{ reply.followup.follow_up_number }}</a></li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            {% if entry.resolution %}<p class="raw-text">{{ entry.resolution }}</p>{% endif %}
+            {% if can_edit_icsr %}
+            <div class="row g-3">
+                <form class="col-md-6" method="post" action="/cases/{{ case.id }}/clarifications/{{ entry.id }}">
+                    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                    <input type="hidden" name="expected_version" value="{{ case.version }}">
+                    <input type="hidden" name="expected_request_version" value="{{ entry.version }}">
+                    <label class="d-block mb-2">Результат
+                        <select class="form-select" name="status">
+                            {% for status, label in icsr_request_statuses.items() %}<option value="{{ status }}" {% if entry.status == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                    </label>
+                    <label class="d-block mb-2">Комментарий / основание<textarea class="form-control" name="resolution" rows="2" maxlength="10000">{{ entry.resolution or '' }}</textarea></label>
+                    <button class="btn btn-outline-primary btn-sm" type="submit" name="action" value="status">Сохранить результат</button>
+                </form>
+                <form class="col-md-6" method="post" action="/cases/{{ case.id }}/clarifications/{{ entry.id }}">
+                    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                    <input type="hidden" name="expected_version" value="{{ case.version }}">
+                    <input type="hidden" name="expected_request_version" value="{{ entry.version }}">
+                    <label class="d-block mb-2">Дата повторного обращения<input class="form-control" type="date" name="attempt_on" required></label>
+                    <label class="d-block mb-2">Содержание повторного обращения<textarea class="form-control" rows="2" name="attempt_note" maxlength="10000" required></textarea></label>
+                    <button class="btn btn-outline-primary btn-sm" type="submit" name="action" value="attempt">Записать повторное обращение</button>
+                </form>
+            </div>
+            {% endif %}
+        </div>
+    </details>
+    {% else %}
+    <p class="small text-secondary mb-0">Запросов уточнений пока нет.</p>
+    {% endfor %}
+    </div>
+</section>

@@ -18,8 +18,10 @@ from app.config import get_settings
 from app.concurrency import require_version
 from app.database import get_db
 from app.pagination import paginate_items
+from app.security import require_csrf
 from app.statuses import status_codes
 from app.templating import templates
+from app.workflow_models import WORKSPACE_DOCUMENT_TYPES
 from app.ui_helpers import (
     active_filters,
     contains_search,
@@ -38,6 +40,7 @@ ALLOWED_UPLOAD_EXTENSIONS = {
     ".doc",
     ".docx",
     ".eml",
+    ".msg",
     ".jpeg",
     ".jpg",
     ".json",
@@ -61,6 +64,7 @@ DOCUMENT_TYPES = [
     "PV agreement",
     "additional agreement",
     "organization chart",
+    "SOP list",
     "training record",
     "risk management plan",
     "safety reference information",
@@ -70,6 +74,9 @@ DOCUMENT_TYPES = [
     "reconciliation form",
     "partner response",
     "registration document",
+    "SmPC",
+    "PIL",
+    "PI",
     "PSUR/PBRER",
     "PSMF",
     "audit",
@@ -117,54 +124,7 @@ PSMF_ANNEX_CODES = [
 ]
 
 
-PLACEHOLDER_PAGES = {
-    "rmp": {
-        "title": "RMP",
-        "description": "Risk management plan module.",
-    },
-    "training": {
-        "title": "Training",
-        "description": "Training module.",
-    },
-    "documents": {
-        "title": "Documents",
-        "description": "Document registry and controlled attachments module.",
-    },
-    "audit_log": {
-        "title": "Audit Log",
-        "description": "Central audit trail view.",
-    },
-    "message_journal": {
-        "title": "Incoming message journal",
-        "description": "Incoming message journal module.",
-    },
-    "settings": {
-        "title": "Settings",
-        "description": "System settings module.",
-    },
-}
-
-
-def render_placeholder(request: Request, active_page: str) -> HTMLResponse:
-    page = PLACEHOLDER_PAGES[active_page]
-    return templates.TemplateResponse(
-        request,
-        "placeholder.html",
-        {
-            "request": request,
-            "active_page": active_page,
-            "page_title": page["title"],
-            "page_description": page["description"],
-        },
-    )
-
-
-@router.get("/rmp", response_class=HTMLResponse)
-def rmp_page(request: Request):
-    return render_placeholder(request, "rmp")
-
-
-@router.get("/training", response_class=HTMLResponse)
+@router.get("/training/documents", response_class=HTMLResponse)
 def training_page(
     request: Request,
     employee_id: str | None = None,
@@ -202,11 +162,6 @@ def training_page(
     )
 
 
-@router.get("/message-journal", response_class=HTMLResponse)
-def message_journal_page(request: Request):
-    return render_placeholder(request, "message_journal")
-
-
 @router.get("/documents", response_class=HTMLResponse)
 def documents_page(
     request: Request,
@@ -219,6 +174,7 @@ def documents_page(
     employee_id: str | None = None,
     contract_id: str | None = None,
     product_id: str | None = None,
+    registration_id: str | None = None,
     document_status: str | None = None,
     expiry: str | None = None,
     psmf_inclusion: str | None = None,
@@ -228,11 +184,20 @@ def documents_page(
     per_page: int | None = None,
     db: Session = Depends(get_db),
 ):
+    # Keep filtered file links and form redirects on the existing file register.
+    if not (request.query_params.keys() - {"lang"}):
+        return templates.TemplateResponse(
+            request, "documents_home.html", {"active_page": "documents"}
+        )
+
     all_documents = crud.list_attachments(db)
     documents = [
         document
         for document in all_documents
-        if contains_search(
+        if document.related_object_type != "SafetyReferenceRevision"
+        and document.related_object_type not in WORKSPACE_DOCUMENT_TYPES
+        and (not registration_id or document.registration_certificate_id == registration_id)
+        and contains_search(
             search,
             document.document_title,
             document.document_type,
@@ -292,6 +257,7 @@ def documents_page(
         "employee_id": employee_id or "",
         "contract_id": contract_id or "",
         "product_id": product_id or "",
+        "registration_id": registration_id or "",
         "document_status": document_status or "",
         "expiry": expiry or "",
         "psmf_inclusion": psmf_inclusion or "",
@@ -307,6 +273,7 @@ def documents_page(
             employee_id=employee_id,
             contract_id=contract_id,
             product_id=product_id,
+            registration_id=registration_id,
             document_status=document_status,
             expiry=expiry,
             psmf_inclusion=psmf_inclusion,
@@ -322,6 +289,7 @@ def documents_page(
             "request": request,
             "active_page": "documents",
             "documents": page_documents,
+            "registration": crud.get_product_registration_certificate(db, registration_id) if registration_id else None,
             "cases": crud.list_cases(db),
             "reports": crud.list_safety_reports(db),
             "partners": crud.list_partners(db),
@@ -374,11 +342,29 @@ def create_document_form(
     safety_report_id: str | None = Form(None),
     return_to_case_id: str | None = Form(None),
     return_to: str | None = Form(None),
+    csrf: str = Form(""),
     expected_related_version: int | None = Form(None, gt=0),
     expected_partner_version: int | None = Form(None, gt=0),
     expected_product_version: int | None = Form(None, gt=0),
     db: Session = Depends(get_db),
 ):
+    if related_object_type == "SafetyReferenceRevision":
+        raise HTTPException(422, "Добавьте редакцию в реестре информации по безопасности.")
+    if related_object_type in WORKSPACE_DOCUMENT_TYPES:
+        raise HTTPException(422, "Добавьте файл в карточке рабочего раздела.")
+    registration_id = None
+    if related_object_type == "ProductRegistrationCertificate":
+        require_csrf(request, csrf)
+        if not related_object_id or expected_related_version is None:
+            raise HTTPException(422, "Выберите регистрационное удостоверение и обновите страницу.")
+        registration = protect_record(db, models.ProductRegistrationCertificate, related_object_id, expected_related_version)
+        if registration.product.is_deleted:
+            raise HTTPException(404, "Препарат не найден.")
+        if case_id or safety_report_id or (product_id and product_id != registration.product_id):
+            raise HTTPException(422, "Связь документа не соответствует регистрационному удостоверению.")
+        registration_id = registration.id
+        product_id = registration.product_id
+        document_type = "registration document"
     parent_models = {'Case': models.Case, 'Partner': models.Partner,
         'Contract': models.Contract, 'Product': models.Product, 'Employee': models.User,
         'PartnerResponsiblePerson': models.ContractContact, 'SafetySource': models.SafetyReport,
@@ -391,7 +377,7 @@ def create_document_form(
         targets.append((models.Case, case_id, expected_related_version))
     if safety_report_id:
         targets.append((models.SafetyReport, safety_report_id, expected_related_version))
-    if not targets:
+    if not targets and not registration_id:
         if partner_id:
             targets.append((models.Partner, partner_id, expected_partner_version))
         if product_id:
@@ -466,6 +452,7 @@ def create_document_form(
         related_object_id=(related_object_id or "").strip() or None,
         partner_id=partner_id or None,
         product_id=product_id or None,
+        registration_certificate_id=registration_id,
         case_id=case_id or None,
         safety_report_id=safety_report_id or None,
         mime_type=mime_type,
@@ -495,7 +482,7 @@ def create_document_form(
 )
 def view_document(document_id: str, db: Session = Depends(get_db)):
     document = crud.get_attachment(db, document_id)
-    if not document:
+    if not document or document.related_object_type == "RMP":
         raise HTTPException(status_code=404, detail="Document not found")
     file_path = resolve_document_path(document.storage_path)
     if file_path and file_path.is_file():
@@ -532,6 +519,10 @@ def add_document_version(
     document = crud.get_attachment(db, document_id)
     if not document:
         return redirect_with_message(return_path, error="Document not found.")
+    if document.related_object_type == "SafetyReferenceRevision":
+        raise HTTPException(409, "Управляйте файлом в реестре информации по безопасности.")
+    if document.related_object_type in WORKSPACE_DOCUMENT_TYPES:
+        raise HTTPException(409, "Этот файл относится к сохранённой записи рабочего раздела.")
     require_version(document, expected_version)
     try:
         parsed_document_date = optional_date(document_date)
@@ -593,6 +584,10 @@ def set_document_psmf_inclusion(
     document = crud.get_attachment(db, document_id)
     if not document:
         return redirect_with_message(return_path, error="Document not found.")
+    if document.related_object_type == "SafetyReferenceRevision":
+        raise HTTPException(409, "Управляйте файлом в реестре информации по безопасности.")
+    if document.related_object_type in WORKSPACE_DOCUMENT_TYPES:
+        raise HTTPException(409, "Этот файл относится к сохранённой записи рабочего раздела.")
     require_version(document, expected_version)
     current_user = getattr(request.state, "current_user", None)
     crud.set_attachment_psmf_inclusion(
@@ -617,7 +612,7 @@ def download_document(
     db: Session = Depends(get_db),
 ):
     document = crud.get_attachment(db, document_id)
-    if not document:
+    if not document or document.related_object_type == "RMP":
         raise HTTPException(status_code=404, detail="Document not found")
     file_path = resolve_document_path(document.storage_path)
     if not file_path or not file_path.is_file():
@@ -657,6 +652,10 @@ def delete_document_form(
     document = crud.get_attachment(db, document_id)
     if not document:
         return redirect_with_message("/documents", error="Document not found.")
+    if document.related_object_type == "SafetyReferenceRevision":
+        raise HTTPException(409, "Управляйте файлом в реестре информации по безопасности.")
+    if document.related_object_type in WORKSPACE_DOCUMENT_TYPES:
+        raise HTTPException(409, "Этот файл относится к сохранённой записи рабочего раздела.")
     require_version(document, expected_version)
     current_user = getattr(request.state, "current_user", None)
     crud.delete_attachment(
@@ -928,8 +927,3 @@ def pdf_page_count(storage_path: object, mime_type: str | None, filename: str | 
         return len(PdfReader(file_path).pages)
     except Exception:
         return None
-
-
-@router.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request):
-    return render_placeholder(request, "settings")

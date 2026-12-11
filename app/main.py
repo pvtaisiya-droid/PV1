@@ -21,7 +21,9 @@ from app.routers import (
     dashboard,
     dosage_forms,
     incoming_requests,
+    journals,
     literature_monitoring,
+    monitoring_workspace,
     partners,
     partner_reconciliation,
     partner_onboarding,
@@ -29,12 +31,20 @@ from app.routers import (
     products,
     psmf,
     psur,
+    rmp,
+    safety_reference,
+    psur_workspace,
     safety_reports,
     message_intake,
+    medical_requests,
+    quality_complaints,
+    signals,
+    sop_workspace,
     sops,
     substances,
     submissions,
     tasks,
+    training,
     users_roles,
 )
 
@@ -82,6 +92,8 @@ app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.include_router(authentication.router)
 app.include_router(dashboard.router)
 app.include_router(message_intake.router)
+app.include_router(medical_requests.router)
+app.include_router(quality_complaints.router)
 app.include_router(safety_reports.router)
 app.include_router(cases.router)
 from app.routers import drug_blocks
@@ -99,12 +111,19 @@ app.include_router(partner_onboarding.router)
 app.include_router(partner_reconciliation.router)
 app.include_router(accounting_data.router)
 app.include_router(incoming_requests.router)
+app.include_router(signals.router)
+app.include_router(journals.router)
+app.include_router(monitoring_workspace.router)
 app.include_router(literature_monitoring.router)
 app.include_router(tasks.router)
+app.include_router(sop_workspace.router)
 app.include_router(sops.router)
+app.include_router(psur_workspace.router)
 app.include_router(psur.router)
+app.include_router(rmp.router)
 app.include_router(psmf.router)
 app.include_router(products.router)
+app.include_router(safety_reference.router)
 app.include_router(dosage_forms.router)
 app.include_router(substances.router)
 app.include_router(contracts.router)
@@ -112,6 +131,7 @@ app.include_router(contract_imports.router)
 app.include_router(contract_contacts.router)
 app.include_router(submissions.router)
 app.include_router(users_roles.router)
+app.include_router(training.router)
 app.include_router(placeholders.router)
 
 

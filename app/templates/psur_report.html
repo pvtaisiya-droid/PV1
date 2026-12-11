@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+{% from "_psmf_source_table.html" import psmf_backlink %}
+{% from "_psur_card.html" import card_header %}
+{% block title %}{{ inn }} — {{ _('PV System') }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/psur_workspace.css?v=4">
+{% set base = '/psur/reports/' ~ report.number %}
+{% set latest = report.latest %}
+{% set mode = upload_mode(report) %}
+{% set can_upload_version = has_permission('edit') and has_permission('upload') and mode %}
+{% set can_delete_files = has_permission('edit') and has_permission('soft_delete') %}
+{% macro delete_file_button(file, version) %}
+<form method="post" action="{{ base }}/versions/{{ version.number }}/files/{{ file.id }}/delete" data-confirm-message="Удалить файл «{{ file.file_name }}» из версии {{ version.number }}?">
+    {% include "_psur_tokens.html" %}
+    <button type="submit" class="btn btn-outline-danger btn-sm" aria-label="Удалить файл {{ file.file_name }}">Удалить</button>
+</form>
+{% endmacro %}
+{% macro report_table(entries, label, in_progress=false) %}
+<div class="table-responsive psur-table">
+    <table class="table table-sm align-middle mb-0 psur-history-table" aria-label="{{ label }}">
+        <thead>
+            <tr>
+                <th scope="col">Препарат</th>
+                <th scope="col">№ отчёта</th>
+                {% if not in_progress %}<th scope="col">Версии</th>{% endif %}
+                <th scope="col">Отчётный период</th>
+                {% if in_progress %}<th scope="col">Подача в РО · план</th><th scope="col">Статус</th>{% endif %}
+            </tr>
+        </thead>
+        <tbody>
+        {% for entry in entries %}
+            {% set item = entry.report %}
+            {% set selected = item == report %}
+            <tr class="psur-history-row{{ ' table-active' if selected }}" data-report-number="{{ item.number }}">
+                <td>{{ entry.scope|map(attribute='product_name')|unique|join(', ') or '—' }}</td>
+                <td>{{ item.official_number or '—' }}</td>
+                {% if not in_progress %}<td>{{ item.version_numbers|join(', ') or '—' }}</td>{% endif %}
+                <td>{{ period(item) }}</td>
+                {% if in_progress %}
+                <td>{{ day(item.plan.due_date_submission) }}</td>
+                <td><span class="psur-stage" data-stage="{{ item.status }}">{{ stage(item.status) }}</span></td>
+                {% endif %}
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endmacro %}
+<div class="psur-workspace">
+    {% if holder and request.query_params.get('psmf') == '1' %}
+    <div>{{ psmf_backlink(holder.id, 'Приложение З-4') }}</div>
+    {% endif %}
+    {{ card_header(report, holder, inn, day, period, stage, report_label, report_tab, suggested_number) }}
+    {% with validation=validation if request.query_params.get('delete') != '1' else none %}
+    {% include "_psur_messages.html" %}
+    {% endwith %}
+    <div data-psur-card-panel="history"{% if report_tab != 'history' %} hidden{% endif %}>
+    <section class="surface mb-3">
+        <h2 class="h5 mb-2">История статусов</h2>
+        <ol class="psur-history mb-0">
+            {% for event in report.events|reverse %}
+            <li>
+                <small>{{ day(event.event_date) }}{% if event.version %} · версия {{ event.version.number }}{% endif %}</small>
+                <div>{% if event.status_before and event.status_before != event.status_after %}{{ stage(event.status_before) }} → {% endif %}{{ stage(event.status_after) }}{% if event.note %} · {{ event.note }}{% endif %}</div>
+            </li>
+            {% endfor %}
+        </ol>
+        {% if not report.events %}<p class="text-secondary mb-0">Записей о действиях пока нет.</p>{% endif %}
+    </section>
+    {% if history %}
+    <section class="surface mb-3">
+        <h2 class="h5 mb-3">История ПООБ</h2>
+        {{ report_table(history, 'История ПООБ') }}
+        {% if unnumbered %}
+        <details class="mt-3"{% if report in unnumbered|map(attribute='report')|list %} open{% endif %}>
+            <summary>Архивные записи без номера</summary>
+            <div class="mt-2">{{ report_table(unnumbered, 'Архивные записи без номера') }}</div>
+        </details>
+        {% endif %}
+    </section>
+    {% endif %}
+    {% if open_reports %}
+    <section class="surface mb-3">
+        <h2 class="h5 mb-3">ПООБ в плане и в работе</h2>
+        {{ report_table(open_reports, 'ПООБ в плане и в работе', true) }}
+    </section>
+    {% endif %}
+    </div>
+    <div data-psur-card-panel="overview"{% if report_tab != 'overview' %} hidden{% endif %}>
+    <section class="surface mb-3" id="report-details">
+        <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+            <div>
+                <h2 class="h5 mb-1">Состав и сроки</h2>
+                {% if (report.historical_facts or {}).outside_plan %}<p class="text-secondary mb-0">Создан вне плана</p>{% endif %}
+                {% if report.plan_note %}<p class="text-secondary mb-0">{{ report.plan_note }}</p>{% endif %}
+            </div>
+            {% if holder and report.editable and has_permission('edit') %}<a class="btn btn-outline-primary btn-sm" href="/psur/plans/{{ report.number }}/edit">Редактировать запись плана</a>{% endif %}
+        </div>
+        {% if scope %}
+        <details class="mt-3" open>
+            <summary>Состав отчёта ({{ scope|length }})</summary>
+            <ul class="mb-0">{% for item in scope %}<li>{{ item.product_name }}{% if item.registration %} · {{ item.registration }}{% endif %}{% if item.form %} · {{ item.form }}{% endif %}</li>{% endfor %}</ul>
+        </details>
+        {% else %}<p class="text-secondary mt-2 mb-0">Состав отчёта не установлен.</p>
+        {% endif %}
+        <dl class="psur-filing-dates mt-3">
+            <div><dt>Отчётный период</dt><dd>{{ period(report) }}</dd></div>
+            <div><dt>МДР</dt><dd>{{ day(report.international_birth_date) }}</dd></div>
+            <div><dt>Дата отсечения данных</dt><dd>{{ day(report.plan.data_lock_point) }}</dd></div>
+            <div><dt>Плановая подача</dt><dd>{{ day(report.plan.due_date_submission) }}</dd></div>
+            <div><dt>Первая подтверждённая подача</dt><dd>{% if report.first_confirmed_filing %}<a href="{{ base }}?tab=filings">{{ day(report.first_confirmed_filing.filing_date) }}</a>{% else %}—{% endif %}</dd></div>
+        </dl>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            {% if not report.official_number and report.status not in ('accepted', 'archived') and has_permission('edit') %}
+            <a class="btn btn-outline-primary btn-sm" href="#report-settings">Подтвердить номер ПООБ</a>
+            {% endif %}
+            {% if can_upload_version %}<a class="btn btn-primary btn-sm" href="{{ base }}?tab=versions#upload-version">{{ {'first': 'Загрузить файлы версии', 'revision': 'Прикрепить файлы к версии', 'next': 'Загрузить доработанную версию'}[mode] }}</a>{% endif %}
+            {% if report.status in ('planned', 'drafting', 'rejected') %}<a class="btn btn-outline-secondary btn-sm" href="{{ base }}?tab=preparation">Подготовить в PV1</a>{% endif %}
+        </div>
+    </section>
+    {% include "_psur_settings.html" %}
+    {% if has_permission('soft_delete') %}
+    {% with plan=report.plan %}{% include "_psur_delete.html" %}{% endwith %}
+    {% endif %}
+    </div>
+    <div data-psur-card-panel="versions"{% if report_tab != 'versions' %} hidden{% endif %}>
+    <section class="surface mb-3">
+        {% if report.versions or can_upload_version %}
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <h2 class="h5 mb-0">Версии отчёта</h2>
+            <div class="d-flex flex-wrap gap-2">
+                {% if latest and latest.document %}<a class="btn btn-outline-secondary btn-sm" href="{{ base }}/versions/{{ latest.number }}/files/report">Читать последнюю · {{ latest.number }}</a>{% endif %}
+                {% if accepted and accepted != latest and accepted.document %}<a class="btn btn-outline-secondary btn-sm" href="{{ base }}/versions/{{ accepted.number }}/files/report">Читать принятую · {{ accepted.number }}</a>{% endif %}
+            </div>
+        </div>
+        {% for version in report.versions|reverse %}
+        {% set filing = primary_filing(report, version) if primary_filing is defined else (version if version.receipt else none) %}
+        <article class="psur-version" id="version-{{ version.number }}">
+            {% if version.document or version.status != 'planned' %}
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <div><strong>Версия {{ version.number }}</strong> <span class="text-secondary small">· {{ day(version.created_at) }}</span></div>
+                <span class="psur-stage" data-stage="{{ version.status }}">{{ stage(version.status) }}</span>
+            </div>
+            {% endif %}
+            {% set can_delete_file = can_delete_files and version == latest and mode in ('first', 'revision') %}
+            {% set files = version_documents(report, version) %}
+            {% if files %}
+            <ul class="list-unstyled mb-1 mt-2">
+                {% for file in files %}
+                <li class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <a class="text-break" href="{{ base }}/versions/{{ version.number }}/files/{{ 'report' if file == version.document else file.id }}">{{ file.file_name }}</a>
+                    {% if file == version.document %}<small class="text-secondary">Основной файл</small>{% endif %}
+                    {% if can_delete_file %}{{ delete_file_button(file, version) }}{% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% elif version.status == 'drafting' %}
+            <p class="text-secondary mb-1">Файлы не прикреплены.</p>
+            {% endif %}
+            {% set previous_files = previous_version_files(materials, version) %}
+            {% if previous_files %}
+            <details class="mt-2">
+                <summary>Предыдущие рабочие файлы версии</summary>
+                <ul class="small mb-0">
+                    {% for file in previous_files %}
+                    <li class="mb-1">
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span><a class="text-break" href="{{ base }}/materials/{{ file.id }}">{{ file.file_name }}</a> · {{ day(file.uploaded_at) }}</span>
+                            {% if can_delete_files and file.id not in linked_material_ids %}{{ delete_file_button(file, version) }}{% endif %}
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </details>
+            {% endif %}
+            {% if request.query_params.get('legacy') and has_permission('edit') and (version == latest or filing and filing.receipt) %}
+            <details class="mt-2">
+                <summary>{% if version == latest %}Изменить статус или подачу{% else %}Уточнить сведения о подаче{% endif %}</summary>
+                <form class="mt-3" action="{{ base }}/versions/{{ version.number }}" method="post" enctype="multipart/form-data" data-psur-version>
+                    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                    <input type="hidden" name="expected_version" value="{{ report.plan.version }}">
+                    <div class="psur-filters">
+                        <label>Статус
+                            <select class="form-select form-select-sm" name="status">
+                            {% for status in stages[version.status] %}
+                                {% if status == version.status or (version == latest and (status not in ('accepted','rejected') or has_permission('approve')) and (status != 'submitted' or (version.document and has_permission('upload')))) %}
+                                <option value="{{ status }}"{% if status == version.status %} selected{% endif %}>{{ stage(status) }}</option>
+                                {% endif %}
+                            {% endfor %}
+                            </select>
+                        </label>
+                        <label>Дата события <input class="form-control form-control-sm" type="date" name="event_date" value="{{ today }}" required></label>
+                    </div>
+                    <fieldset class="psur-filters mt-2" data-psur-filing data-previous="{{ version.status }}" data-receipt="{{ 'yes' if filing and filing.receipt else '' }}">
+                        <label>Дата подачи <input class="form-control form-control-sm" type="date" name="filing_date" value="{{ filing.filing_date if filing else '' }}"></label>
+                        {% if has_permission('upload') %}
+                        <label>Подтверждение РЗН <input class="form-control form-control-sm" type="file" name="receipt">{% if filing and filing.receipt %}<small>{{ filing.receipt.file_name }}</small>{% endif %}</label>
+                        {% endif %}
+                    </fieldset>
+                    <label class="d-block mt-2">Примечание <textarea class="form-control form-control-sm" name="note" maxlength="1000" rows="2"></textarea></label>
+                    <button class="btn btn-primary btn-sm mt-2" type="submit">Сохранить сведения</button>
+                </form>
+            </details>
+            {% endif %}
+        </article>
+        {% endfor %}
+        {% if can_upload_version %}
+        <details class="mt-3" id="upload-version">
+            <summary>{{ {'first': 'Загрузить файлы версии', 'revision': 'Прикрепить файлы к текущей версии', 'next': 'Создать новую версию после отклонения РО'}[mode] }}</summary>
+            <form class="psur-filters mt-3" action="{{ base }}/versions" method="post" enctype="multipart/form-data">
+                <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                <input type="hidden" name="expected_version" value="{{ report.plan.version }}">
+                <label>Файлы версии <input type="file" name="files" class="form-control form-control-sm" multiple required>
+                    <small class="d-block">При загрузке на согласование первый выбранный файл (PDF, DOC или DOCX) станет основным отчётом.</small>
+                </label>
+                <label>{{ 'Что доработано после отклонения' if mode == 'next' else 'Примечание' }} <input name="note" class="form-control form-control-sm" maxlength="1000"{% if mode == 'next' %} required{% endif %}></label>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-outline-primary btn-sm">Сохранить рабочие файлы</button>
+                    <button type="submit" name="for_approval" value="true" class="btn btn-primary btn-sm">Загрузить на согласование</button>
+                </div>
+            </form>
+        </details>
+        {% endif %}
+        {% else %}
+        <h2 class="h5 mb-2">Версии отчёта</h2>
+    {% set archive_reports = materials|selectattr('document_type', 'equalto', 'Archive Report')|list %}
+    {% if archive_reports %}
+    <ul class="list-unstyled mb-0">
+        {% for document in archive_reports %}<li>Архивный файл · <a href="{{ base }}/materials/{{ document.id }}">{{ document.file_name }}</a></li>{% endfor %}
+    </ul>
+    {% endif %}
+    <p class="text-secondary mb-0">{{ 'Известные номера версий: ' ~ report.recorded_versions|join(', ') if report.recorded_versions else ('Номер версии не указан.' if archive_reports else 'Файлы и номера версий не установлены.') }}</p>
+        {% endif %}
+    </section>
+    {% if report.status != 'archived' or report.versions %}{% include "_psur_packages.html" %}{% endif %}
+    </div>
+    {% if report.plan.data_lock_point or report.plan.due_date_submission or report.filings %}
+    <section class="surface mb-3" id="filings" data-psur-card-panel="filings" hidden>
+        <h2 class="h5 mb-2">Сведения о подаче</h2>
+        <p><a href="{{ base }}?tab=filings">Открыть подачи и решения</a></p>
+        {% if report.plan.data_lock_point or report.plan.due_date_submission %}
+        <dl class="psur-filing-dates">
+            {% if report.plan.data_lock_point %}<div><dt>Дата отсечения данных</dt><dd>{{ day(report.plan.data_lock_point) }}</dd></div>{% endif %}
+            {% if report.plan.due_date_submission %}<div><dt>Плановая подача</dt><dd>{{ day(report.plan.due_date_submission) }}</dd></div>{% endif %}
+        </dl>
+        {% endif %}
+        {% if report.filings %}
+        <div class="table-responsive psur-table"><table class="table table-sm align-middle mb-0">
+            <thead><tr><th>Дата подачи</th><th>Версия</th><th>Результат</th><th>Подтверждение РЗН</th></tr></thead>
+            <tbody>{% for filing in report.filings %}
+            {% set version = filing.version if primary_filing is defined else filing %}
+            {% set result = filing_result(filing) %}
+            <tr><td>{{ day(filing.filing_date) }}</td><td>{% if version %}<a href="#version-{{ version.number }}">{{ version.number }}</a>{% else %}Версия не установлена{% endif %}</td>
+                <td>{% if result %}{{ stage(result.result) }}{% else %}—{% endif %}</td>
+                <td>{% if filing.confirmed %}<a href="{{ base }}/filings/{{ filing.submission_id }}/files/{{ filing.receipt_id }}">{{ filing.receipt.file_name }}</a>{% elif primary_filing is not defined %}<a href="{{ base }}/versions/{{ version.number }}/files/receipt">{{ version.receipt.file_name }}</a>{% else %}?{% endif %}</td></tr>
+            {% endfor %}</tbody>
+        </table></div>
+        {% endif %}
+    </section>
+    {% endif %}
+    <div data-psur-card-panel="preparation" hidden>
+        {% include "_psur_materials.html" %}
+    </div>
+
+</div>
+<script src="/static/psur_workspace.js?v=4" defer></script>
+{% endblock %}

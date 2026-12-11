@@ -1,0 +1,89 @@
+{% set draft_preview = form_preview or not can_edit_icsr %}
+{% set form_path = '/cases/' ~ case.id ~ '/forms/' ~ icsr_form.id %}
+<section class="icsr-form-editor" data-icsr-draft-editor data-preview="{{ 'true' if draft_preview else 'false' }}">
+    <div class="icsr-editor-heading">
+        <div>
+            <h2>{{ form_template.title }}{% if form_template.partner_code %} · {{ form_template.code }}{% endif %}</h2>
+            <p>{% if form_followup %}Повторное №{{ form_followup.follow_up_number }}{% if form_followup.received_date %} · {{ form_followup.received_date.strftime('%d.%m.%Y') }}{% endif %}{% else %}Первичное сообщение{% if case.initial_received_date %} · {{ case.initial_received_date.strftime('%d.%m.%Y') }}{% endif %}{% endif %}
+                · {{ 'Подготовлена' if icsr_form.status == 'prepared' else 'Черновик' }}</p>
+        </div>
+        <a class="btn icsr-button btn-sm" href="/cases/{{ case.id }}?tab=documents" aria-label="К списку форм"><span class="icsr-wide-label">К списку форм</span><span class="icsr-compact-label">К формам</span></a>
+    </div>
+    {% if can_edit_icsr %}
+    <form class="icsr-editor-controls" method="post" action="{{ form_path }}" id="icsr-edit-form">
+        <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+        <input type="hidden" name="expected_version" value="{{ case.version }}">
+        <input type="hidden" name="expected_draft_version" value="{{ icsr_form.version }}">
+        <input type="hidden" name="section" value="{{ form_section }}" data-icsr-section-value>
+        <label class="icsr-section-select" {% if draft_preview %}hidden{% endif %}>
+            Раздел формы
+            <select class="form-select form-select-sm" data-icsr-form-section>
+                {% for heading, fields in form_template.groups %}
+                <option value="{{ loop.index0 }}" {% if loop.index0 == form_section %}selected{% endif %}>{{ loop.index ~ '. ' if form_template.partner_code else '' }}{{ heading }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <button class="btn icsr-button btn-sm" type="button" data-icsr-preview>{{ 'Продолжить заполнение' if draft_preview else 'Предпросмотр' }}</button>
+    </form>
+    {% endif %}
+    <div class="icsr-editor-scroll" tabindex="0" aria-label="Поля формы">
+        {% if form_source_changed %}<div class="icsr-notice">Сведения случая изменились после заполнения формы. Их можно обновить отдельным действием.</div>{% endif %}
+        {% if icsr_pending_followups %}
+        <div class="icsr-notice"><span>Есть повторные сообщения к разбору.</span><a class="btn icsr-button btn-sm" href="?tab=followup&amp;follow=messages" data-case-open-tab="followup" data-case-open-view="messages" aria-label="Разобрать сведения">Разобрать<span class="icsr-wide-label"> сведения</span></a></div>
+        {% endif %}
+        {% if can_edit_icsr %}
+        <div data-icsr-editor-fields {% if draft_preview %}hidden{% endif %}>
+            {% for heading, fields in form_template.groups %}
+            <section class="surface icsr-card" data-icsr-fields-section="{{ loop.index0 }}" {% if loop.index0 != form_section %}hidden{% endif %}>
+                <div class="icsr-card-heading"><h3>{{ heading }}</h3></div>
+                <div class="icsr-card-body icsr-fields-grid">
+                    {% for field in fields %}
+                    {% set long_field = field in ['narrative','history','exams','concomitant','company_comment','corrective_treatment','agency_details'] %}
+                    <label class="icsr-field {{ 'icsr-field-wide' if long_field else '' }}" for="icsr-field-{{ field }}">
+                        {{ form_labels[field] }}
+                        <textarea class="form-control" rows="{{ 4 if long_field else 2 }}" id="icsr-field-{{ field }}" name="{{ field }}" form="icsr-edit-form">{{ icsr_form.values.get(field, '') }}</textarea>
+                    </label>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endfor %}
+        </div>
+        {% endif %}
+        <article class="surface icsr-preview" data-icsr-preview-content {% if not draft_preview %}hidden{% endif %}>
+            <h3>{{ 'ADR REPORT FORM' if form_template.partner_code else 'CIOMS I' }}</h3>
+            {% for heading, fields in form_template.groups %}
+            <section class="icsr-preview-section">
+                <h4>{{ heading }}</h4>
+                <dl class="icsr-overview-grid">
+                    {% for field in fields %}
+                    <div><dt>{{ form_labels[field] }}</dt><dd class="raw-text" data-icsr-preview-value="{{ field }}">{{ icsr_form.values.get(field) or '—' }}</dd></div>
+                    {% endfor %}
+                </dl>
+            </section>
+            {% endfor %}
+        </article>
+    </div>
+    {% if can_edit_icsr %}
+    <div class="icsr-editor-footer">
+        <button class="btn icsr-button btn-sm" type="button" data-icsr-dialog="icsr-refresh-form" aria-label="Обновить из данных случая"><span class="icsr-wide-label">Обновить из данных случая</span><span class="icsr-compact-label">Обновить</span></button>
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn icsr-button btn-sm" type="submit" form="icsr-edit-form" name="action" value="save" aria-label="Сохранить черновик"><span class="icsr-wide-label">Сохранить черновик</span><span class="icsr-compact-label">Сохранить</span></button>
+            <button class="btn btn-primary btn-sm" type="submit" form="icsr-edit-form" name="action" value="prepare" aria-label="Отметить как подготовленную"><span class="icsr-wide-label">Отметить как подготовленную</span><span class="icsr-compact-label">Подготовить</span></button>
+        </div>
+    </div>
+    <dialog class="icsr-dialog" id="icsr-refresh-form" aria-labelledby="icsr-refresh-heading">
+        <div class="icsr-dialog-heading">
+            <h2 id="icsr-refresh-heading">Обновить из данных случая</h2>
+            <form method="dialog"><button class="btn icsr-button btn-sm" aria-label="Закрыть">×</button></form>
+        </div>
+        <form class="icsr-dialog-content" method="post" action="{{ form_path }}">
+            <p>Общие поля заполнит текущая карточка. Проверьте прежние уточнения в этих полях перед обновлением.</p>
+            <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+            <input type="hidden" name="expected_version" value="{{ case.version }}">
+            <input type="hidden" name="expected_draft_version" value="{{ icsr_form.version }}">
+            <input type="hidden" name="section" value="{{ form_section }}" data-icsr-section-value>
+            <button class="btn btn-primary btn-sm" type="submit" name="action" value="refresh">Обновить общие поля</button>
+        </form>
+    </dialog>
+    {% endif %}
+</section>

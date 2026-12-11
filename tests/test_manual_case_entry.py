@@ -185,13 +185,16 @@ def test_case_card_uses_focused_icsr_tabs(client):
     page = client.get(response.headers["location"])
     assert page.status_code == 200
     expected_tabs = (
-        ("overview", "Основные сведения"),
+        ("overview", "Обзор"),
+        ("medical", "НЯ и особые ситуации"),
+        ("assessment", "Медицинская оценка"),
+        ("followup", "Фолоу-апы"),
+        ("documents", "Формы и передача"),
+        ("history", "История"),
         ("source", "Источник и репортёр"),
         ("product", "Препарат"),
         ("patient", "Пациент"),
         ("reactions", "Нежелательные реакции"),
-        ("additional", "Дополнительная информация"),
-        ("documents", "Документы"),
     )
     tab_positions = []
     for tab_id, label in expected_tabs:
@@ -202,13 +205,13 @@ def test_case_card_uses_focused_icsr_tabs(client):
     assert tab_positions == sorted(tab_positions)
 
     assert 'id="entry-tab"' not in page.text
-    assert 'id="medical-tab"' not in page.text
-    assert 'id="assessment-tab"' not in page.text
-    assert 'id="history-tab"' not in page.text
-    assert 'id="followup-tab"' not in page.text
+    assert 'id="additional-tab"' not in page.text
     assert 'id="submission-tab"' not in page.text
     assert 'id="audit-tab"' not in page.text
-    assert "caseTabButtons.slice(0, -1)" in page.text
+    assert 'class="icsr-workspace-page"' in page.text
+    assert 'id="icsr-context"' in page.text
+    for subpanel in ("requests", "messages", "forms", "transfers"):
+        assert f'data-case-subpanel="{subpanel}"' in page.text
     assert "Документы ИСНР" not in page.text
     assert "Документы исходного сообщения" not in page.text
     assert "Документы пока не добавлены." in page.text

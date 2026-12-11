@@ -1,132 +1,67 @@
 {% extends "base.html" %}
 {% block title %}{{ _('Tasks') }} - {{ _('PV System') }}{% endblock %}
 
+{% block body_class %}pv-tasks-page{% endblock %}
+{% block topbar_add_task %}
+<button class="btn btn-outline-primary btn-sm icon-button" type="button" data-bs-toggle="modal" data-bs-target="#task-create-modal">
+    <i data-lucide="plus" aria-hidden="true"></i><span class="d-inline">{{ _('Add task') }}</span>
+</button>
+{% endblock %}
+
 {% macro task_responsible(task) -%}
 {{ task.responsible_person or (task.assigned_to.full_name if task.assigned_to else '') or (task.assigned_to.email if task.assigned_to else '') }}
 {%- endmacro %}
 
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-    <div>
-        <h1 class="h3 mb-1">{{ _('Tasks') }}</h1>
-        <div class="text-secondary small">{{ filtered_count|default(tasks|length) }} {{ _('records') }}</div>
-    </div>
-</div>
+<header class="d-flex flex-wrap align-items-baseline gap-2">
+    <h1 class="h4 mb-0" id="tasks-heading">{{ _('Tasks') }}</h1>
+    <div class="text-secondary small">{{ filtered_count|default(tasks|length) }} {{ _('records') }}</div>
+</header>
 
 {% if message %}
-<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>
+<div class="alert alert-success py-2 mb-0" role="status">{{ _(message) }}</div>
 {% endif %}
 {% if error %}
-<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>
+<div class="alert alert-danger py-2 mb-0" role="alert">{{ _(error) }}</div>
 {% endif %}
 {% if validation %}
-<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>
+<div class="alert alert-warning py-2 mb-0" role="alert">{{ _(validation) }}</div>
 {% endif %}
 
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Filters') }}</h2>
+<section class="surface task-filters" aria-label="{{ _('Filters') }}">
     <form class="row g-2 align-items-end" method="get" action="/tasks">
-        <div class="col-md-4">
-            <label class="form-label">{{ _('Search') }}</label>
-            <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('Title') }} / {{ _('Comment') }} / {{ _('Related object') }}">
+        <div class="col-md-5 col-lg-4">
+            <label class="form-label small mb-1" for="task-filter-search">{{ _('Search') }}</label>
+            <input class="form-control form-control-sm" id="task-filter-search" name="search" value="{{ filters.search }}" placeholder="{{ _('Title') }} / {{ _('Comment') }} / {{ _('Related object') }}">
         </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Status') }}</label>
-            <select class="form-select" name="status_filter">
+        <div class="col-md-2 col-lg-3">
+            <label class="form-label small mb-1" for="task-filter-status">{{ _('Status') }}</label>
+            <select class="form-select form-select-sm" id="task-filter-status" name="status_filter">
                 <option value="">{{ _('All') }}</option>
                 {% for status in status_options + legacy_status_options %}
                 <option value="{{ status }}" {% if filters.status_filter == status %}selected{% endif %}>{{ _(status) }}</option>
                 {% endfor %}
             </select>
         </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Responsible') }}</label>
-            <select class="form-select" name="responsible_filter">
+        <div class="col-md-2 col-lg-3">
+            <label class="form-label small mb-1" for="task-filter-responsible">{{ _('Responsible') }}</label>
+            <select class="form-select form-select-sm" id="task-filter-responsible" name="responsible_filter">
                 <option value="">{{ _('All') }}</option>
                 {% for responsible in responsible_options %}
                 <option value="{{ responsible }}" {% if filters.responsible_filter == responsible %}selected{% endif %}>{{ responsible }}</option>
                 {% endfor %}
             </select>
         </div>
-        <div class="col-md-2 d-flex flex-wrap gap-2">
-            <button class="btn btn-primary icon-button" type="submit"><i data-lucide="search"></i><span>{{ _('Search') }}</span></button>
-            <a class="btn btn-outline-secondary icon-only" href="/tasks" title="{{ _('Cancel') }}"><i data-lucide="x"></i></a>
+        <div class="col-md-3 col-lg-2 d-flex flex-wrap gap-2">
+            <button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="search"></i><span>{{ _('Search') }}</span></button>
+            <a class="btn btn-outline-secondary btn-sm icon-only" href="/tasks" title="{{ _('Cancel') }}"><i data-lucide="x"></i></a>
         </div>
     </form>
 </section>
 
-{% if has_permission('create') or has_permission('create_related_requests') or has_permission('comment') %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Add task') }}</h2>
-    <form class="row g-3" method="post" action="/tasks">
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Title') }}</label>
-            <input class="form-control" name="title" required>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Description') }}</label>
-            <input class="form-control" name="description">
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Responsible') }}</label>
-            <input class="form-control" name="responsible_person">
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Assigned') }}</label>
-            <select class="form-select" name="assigned_to_user_id">
-                <option value="">{{ _('None') }}</option>
-                {% for user in users %}
-                <option value="{{ user.id }}">{{ user.full_name or user.email }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-1">
-            <label class="form-label">{{ _('Priority') }}</label>
-            <select class="form-select" name="priority">
-                {% for priority in priority_options %}
-                <option value="{{ priority }}" {% if priority == 'normal' %}selected{% endif %}>{{ _(priority) }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-1">
-            <label class="form-label">{{ _('Due date') }}</label>
-            <input class="form-control" type="date" name="due_date">
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Status') }}</label>
-            <select class="form-select" name="status_value">
-                {% for status in status_options %}
-                <option value="{{ status }}" {% if status == 'new' %}selected{% endif %}>{{ _(status) }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Related object') }}</label>
-            <input type="hidden" name="related_entity_type" value="">
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Related ID') }}</label>
-            <select class="form-select" name="related_entity_id" data-version-field="expected_related_version" data-type-field="related_entity_type">
-<option value="">{{ _('None') }}</option>
-{% for kind, id, label, version in related_objects %}
-<option value="{{ id }}" data-type="{{ kind }}" data-version="{{ version }}">{{ kind }}: {{ label }}</option>
-{% endfor %}
-</select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Comment') }}</label>
-            <input class="form-control" name="comment">
-        </div>
-        <div class="col-md-2 d-flex align-items-end">
-            <button class="btn btn-primary w-100 icon-button" type="submit"><i data-lucide="plus"></i><span>{{ _('Add') }}</span></button>
-        </div>
-    </form>
-</section>
-{% endif %}
-
-<section class="surface">
-    <div class="table-responsive">
-        <table class="table table-hover align-middle">
+<section class="surface task-list">
+    <div class="table-responsive task-table-scroll" tabindex="0" role="region" aria-labelledby="tasks-heading">
+        <table class="table table-sm table-hover align-middle mb-0">
             <thead>
             <tr>
                 <th>{{ _('Title') }}</th>
@@ -148,28 +83,39 @@
                     {% if task.description %}<div class="text-secondary small">{{ task.description }}</div>{% endif %}
                 </td>
                 <td>{{ task_responsible(task) }}</td>
-                <td>{{ task.due_date or "" }}</td>
+                <td>{% if task.due_date %}{{ display_deadline(task.due_date, task.due_precision) if task.due_precision else task.due_date }}{% endif %}</td>
                 <td><span class="badge text-bg-light">{{ _(task.priority) }}</span></td>
                 <td><span class="status-pill">{{ _(task.status) }}</span></td>
                 <td>
                     {% if task.related_entity_type %}
-                    <span class="badge text-bg-light">{{ task.related_entity_type }}</span>
-                    <div class="text-secondary small text-break">{{ task.related_entity_id or "" }}</div>
+                    {% set link = related_objects.get((task.related_entity_type, task.related_entity_id)) %}
+                    {% set kind = related_types.get(task.related_entity_type) %}
+                    <span class="badge text-bg-light">{{ _(kind[1]) if kind else task.related_entity_type }}</span>
+                    {% if link %}
+                    <a class="d-block" href="{{ link.href }}">{{ link.label }}</a>
+                    {% else %}
+                    <div class="text-secondary small">{{ _('Record unavailable') }}</div>
+                    {% endif %}
                     {% endif %}
                 </td>
                 <td>{{ task.comment or "" }}</td>
                 <td>
-                    {% if has_permission('edit') or has_permission('comment') %}
-                    <form class="d-flex gap-1" method="post" action="/tasks/{{ task.id }}/status">
-<input type="hidden" name="expected_version" value="{{ task.version }}">
-                        <select class="form-select form-select-sm" name="status_value">
-                            {% for status in status_options + legacy_status_options %}
-                            <option value="{{ status }}" {% if task.status == status %}selected{% endif %}>{{ _(status) }}</option>
-                            {% endfor %}
-                        </select>
-                        <button class="btn btn-outline-primary btn-sm icon-only" type="submit" title="{{ _('Save') }}"><i data-lucide="save"></i></button>
-                    </form>
-                    {% endif %}
+                    <div class="task-actions d-flex align-items-center gap-1">
+                        {% if has_permission('edit') %}
+                        <a class="btn btn-outline-primary btn-sm" href="/tasks/{{ task.id }}/edit">{{ _('Edit') }}</a>
+                        {% endif %}
+                        {% if has_permission('edit') or has_permission('comment') %}
+                        <form class="d-flex gap-1" method="post" action="/tasks/{{ task.id }}/status">
+                            <input type="hidden" name="expected_version" value="{{ task.version }}">
+                            <select class="form-select form-select-sm" name="status_value" aria-label="{{ _('Status') }}">
+                                {% for status in status_options + legacy_status_options %}
+                                <option value="{{ status }}" {% if task.status == status %}selected{% endif %}>{{ _(status) }}</option>
+                                {% endfor %}
+                            </select>
+                            <button class="btn btn-outline-primary btn-sm icon-only" type="submit" title="{{ _('Save') }}"><i data-lucide="save"></i></button>
+                        </form>
+                        {% endif %}
+                    </div>
                 </td>
             </tr>
             {% else %}
@@ -180,4 +126,72 @@
     </div>
     {% include "_pagination.html" %}
 </section>
+
+{% if has_permission('create') or has_permission('create_related_requests') or has_permission('comment') %}
+<div class="modal fade" id="task-create-modal" tabindex="-1" aria-labelledby="task-create-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form class="modal-content" method="post" action="/tasks">
+            <div class="modal-header py-2">
+                <h2 class="h5 modal-title" id="task-create-title">{{ _('Add task') }}</h2>
+                <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="{{ _('Close') }}"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-2">
+                    <div class="col-md-6">
+                        <label class="form-label mb-1" for="task-create-title">{{ _('Title') }}</label>
+                        <input class="form-control" id="task-create-title" name="title" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label mb-1" for="task-create-description">{{ _('Description') }}</label>
+                        <input class="form-control" id="task-create-description" name="description">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label mb-1" for="task-create-responsible-person">{{ _('Responsible') }}</label>
+                        <input class="form-control" id="task-create-responsible-person" name="responsible_person">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label mb-1" for="task-create-assigned-to-user-id">{{ _('Assigned') }}</label>
+                        <select class="form-select" id="task-create-assigned-to-user-id" name="assigned_to_user_id">
+                            <option value="">{{ _('None') }}</option>
+                            {% for user in users %}
+                            <option value="{{ user.id }}">{{ user.full_name or user.email }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label mb-1" for="task-create-priority">{{ _('Priority') }}</label>
+                        <select class="form-select" id="task-create-priority" name="priority">
+                            {% for priority in priority_options %}
+                            <option value="{{ priority }}" {% if priority == 'normal' %}selected{% endif %}>{{ _(priority) }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label mb-1" for="task-create-due-date">{{ _('Due date') }}</label>
+                        <input class="form-control" type="date" id="task-create-due-date" name="due_date">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label mb-1" for="task-create-status-value">{{ _('Status') }}</label>
+                        <select class="form-select" id="task-create-status-value" name="status_value">
+                            {% for status in status_options %}
+                            <option value="{{ status }}" {% if status == 'new' %}selected{% endif %}>{{ _(status) }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-8">
+                        <label class="form-label mb-1" for="task-create-comment">{{ _('Comment') }}</label>
+                        <input class="form-control" id="task-create-comment" name="comment">
+                    </div>
+                    {% include "_task_related_fields.html" %}
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-dismiss="modal">{{ _('Cancel') }}</button>
+                <button class="btn btn-primary btn-sm" type="submit">{{ _('Save') }}</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script src="{{ url_for('static', path='task_related.js') }}?v=20261205-archive"></script>
+{% endif %}
 {% endblock %}

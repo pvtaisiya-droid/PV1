@@ -1,0 +1,49 @@
+<section class="surface mb-3" id="approval">
+    <h2 class="h5">Комплекты и согласование</h2>
+    {% for version in report.versions|reverse if version.document or version.active_packages %}
+    <article class="border-top py-2" id="package-{{ version.number }}">
+        <h3 class="h6">Версия {{ version.number }} · {{ stage(version.status) }}</h3>
+        {% for package in version.active_packages|reverse %}
+        <details class="mb-2"{% if loop.first %} open{% endif %}>
+            <summary>
+                Комплект {{ package.revision }} · {{ day(package.created_at) }} ·
+                {% if package.decision %}{{ 'Согласован' if package.decision.result == 'approved' else 'Возвращён на доработку' }}
+                {% else %}{{ 'На согласовании' if package.manifest.purpose == 'approval' else 'Закреплён при подаче' }}{% endif %}
+            </summary>
+            <div class="ps-3 mt-1">
+                <div class="small">{{ package.author.full_name }} · <a href="{{ base }}/packages/{{ version.number }}?revision={{ package.revision }}">Снимок комплекта</a></div>
+                <ul class="mb-2">
+                    {% for file in package.manifest.files %}
+                    <li><a href="{{ base }}/packages/{{ version.number }}/files/{{ file.document_version_id }}">{{ file.name }}</a></li>
+                    {% endfor %}
+                </ul>
+                {% if package.decision %}
+                <p class="mb-1">{{ day(package.decision.created_at) }} · {{ package.decision.author.full_name }}{% if package.decision.remarks %} · {{ package.decision.remarks }}{% endif %}</p>
+                {% elif package == version.package and package.manifest.purpose == 'approval' and has_permission('approve') %}
+                <form class="row g-2" method="post" action="{{ base }}/packages/{{ version.number }}/decide">
+                    {% include "_psur_tokens.html" %}
+                    <label class="col-md-3">Решение <select class="form-select form-select-sm" name="result"><option value="approved">Согласовать</option><option value="rework">Вернуть на доработку</option></select></label>
+                    <label class="col-md-6">Замечания <input class="form-control form-control-sm" name="remarks" maxlength="2000"></label>
+                    <div class="col-12"><button class="btn btn-primary btn-sm">Сохранить решение</button></div>
+                </form>
+                {% endif %}
+                {% if has_permission('edit') and has_permission('soft_delete') and can_remove_package(report, version, package) %}
+                <form class="mt-2" method="post" action="{{ base }}/packages/{{ version.number }}/{{ package.revision }}/delete" data-confirm-message="Удалить комплект {{ package.revision }} версии {{ version.number }} вместе с решением по согласованию?">
+                    {% include "_psur_tokens.html" %}
+                    <button type="submit" class="btn btn-outline-danger btn-sm">Удалить комплект</button>
+                </form>
+                {% endif %}
+            </div>
+        </details>
+        {% endfor %}
+        {% if has_permission('edit') and can_submit_package(report, version) %}
+        <form method="post" action="{{ base }}/packages/{{ version.number }}/submit">
+            {% include "_psur_tokens.html" %}
+            <button class="btn btn-primary btn-sm">{{ 'Передать доработанный комплект на согласование' if version.package else 'Передать комплект на согласование' }}</button>
+        </form>
+        {% endif %}
+    </article>
+    {% else %}
+    <p class="text-secondary mb-0">Комплект можно собрать после загрузки файла отчёта.</p>
+    {% endfor %}
+</section>

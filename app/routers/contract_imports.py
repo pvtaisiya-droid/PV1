@@ -343,7 +343,6 @@ def contract_imports_page(request: Request, db: Session = Depends(get_db)):
             "request": request,
             "expected_snapshot": snapshot_token(db, IMPORT_INPUTS),
             "active_page": "contract_imports",
-            "prompt_text": GPT_PROMPT,
             "preview": None,
             "validation_errors": [],
             "parse_error": None,
@@ -395,7 +394,6 @@ async def contract_import_preview(
             "request": request,
             "expected_snapshot": snapshot_token(db, IMPORT_INPUTS),
             "active_page": "contract_imports",
-            "prompt_text": GPT_PROMPT,
             "preview": preview,
             "validation_errors": validation_errors,
             "parse_error": parse_error,
@@ -450,6 +448,8 @@ async def contract_import_confirm(request: Request, expected_snapshot: str = For
 
     if preview:
         preview["warnings"] = unique_strings(normalization_warnings + preview["warnings"])
+        if errors:
+            preview["contract"]["input"]["is_indefinite"] = form.get("is_indefinite") == "true"
     return templates.TemplateResponse(
         request,
         "contract_imports.html",
@@ -457,7 +457,6 @@ async def contract_import_confirm(request: Request, expected_snapshot: str = For
             "request": request,
             "expected_snapshot": snapshot_token(db, IMPORT_INPUTS),
             "active_page": "contract_imports",
-            "prompt_text": GPT_PROMPT,
             "preview": preview if not result else None,
             "validation_errors": errors,
             "parse_error": None,
@@ -515,7 +514,6 @@ async def contract_import_confirm_accounting(request: Request, expected_snapshot
             "request": request,
             "expected_snapshot": snapshot_token(db, IMPORT_INPUTS),
             "active_page": "contract_imports",
-            "prompt_text": GPT_PROMPT,
             "preview": preview,
             "validation_errors": errors,
             "parse_error": None,
@@ -537,7 +535,7 @@ def persist_confirmed_import(db: Session, payload: dict[str, Any], form: Any) ->
     created_partner = False
     duplicate_messages: list[str] = []
     updated_messages: list[str] = []
-    if selected_partner_id:
+    if selected_partner_id and selected_partner_id != "__new__":
         partner_resolution = resolve_partner(db, partner_data)
         candidate_ids = {
             str(candidate["id"])
@@ -677,7 +675,9 @@ def persist_confirmed_import(db: Session, payload: dict[str, Any], form: Any) ->
     contract_data = payload["contract"]
     contract_number = str(form.get("contract_number") or "").strip()
     contract_date = parse_import_date(form.get("contract_date"), "дату договора")
-    valid_until = parse_import_date(form.get("valid_until"), "срок действия договора")
+    valid_until = None if form.get("is_indefinite") == "true" else parse_import_date(
+        form.get("valid_until"), "срок действия договора",
+    )
     if not contract_number:
         raise ValueError("Укажите номер договора.")
     contract_type = str(form.get("contract_type") or contract_data.get("contract_type") or "pharmacovigilance_agreement")
@@ -872,7 +872,7 @@ def persist_confirmed_import(db: Session, payload: dict[str, Any], form: Any) ->
 def persist_accounting_only(db: Session, payload: dict[str, Any], form: Any) -> dict[str, Any]:
     partner_data = payload["partner"]
     selected_partner_id = str(form.get("partner_id") or "").strip()
-    if not selected_partner_id:
+    if not selected_partner_id or selected_partner_id == "__new__":
         raise ValueError("Для отдельного сохранения бухгалтерии выберите существующего партнера.")
 
     partner_resolution = resolve_partner(db, partner_data)
@@ -1945,6 +1945,7 @@ def candidate_partner(partner: Partner, reason: str) -> dict[str, Any]:
     return {
         "id": partner.id,
         "label": f"{partner.partner_code} / {partner.partner_name}",
+        "partner_type": partner.partner_type,
         "reason": reason,
     }
 

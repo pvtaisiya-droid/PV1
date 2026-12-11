@@ -1,19 +1,30 @@
 {% extends "base.html" %}
+{% from "_psmf_source_table.html" import linked_source_table %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% from "_immutable_documents.html" import immutable_documents_block with context %}
-{% block title %}МФСФ / PSMF - {{ _('PV System') }}{% endblock %}
+{% block title %}{% if pane == 'common' %}Общая часть — {% elif pane == 'partner' %}Часть партнёра — {% endif %}МФСФ / PSMF - {{ _('PV System') }}{% endblock %}
+{% block body_class %}{% if tab in ('chapters', 'annexes') %}psmf-workspace-page{% endif %}{% endblock %}
 
 {% block content %}
-{% set selected_partner_id = request.query_params.get('partner_id', '') %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-    <div>
-        <h1 class="h3 mb-1">МФСФ / PSMF</h1>
-        <div class="text-secondary small">PSMF Builder внутри PV-системы</div>
-    </div>
-    <div class="d-flex flex-wrap gap-2">
-        <a class="btn btn-outline-primary" href="/psmf?tab=partner"><i data-lucide="file-text"></i> Сборка МФСФ</a>
-        <a class="btn btn-outline-secondary" href="/psmf?tab=inspection"><i data-lucide="folder-check"></i> Инспекционный пакет</a>
-    </div>
-</div>
+{% set selected_partner_id = selected_partner.id if selected_partner else '' %}
+{% set is_workspace = tab in ('chapters', 'annexes') %}
+<link rel="stylesheet" href="{{ url_for('static', path='psmf_workspace.css') }}?v=format-toolbar">
+<link rel="stylesheet" href="{{ url_for('static', path='psmf_text.css') }}?v=docx-notice">
+{% if is_workspace %}<script src="{{ url_for('static', path='psmf_text.js') }}?v=docx-notice" defer></script>{% endif %}
+{% if not is_workspace %}
+<header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">МФСФ / PSMF</h1>
+    <a class="btn btn-outline-primary" href="{{ psmf_url('chapters', partner_id=selected_partner_id) }}"><i data-lucide="book-open"></i> К разделам МФСФ</a>
+</header>
+<nav class="nav nav-tabs mb-4" aria-label="Действия с МФСФ">
+    {% for destination, label in [('partner', 'Комплект и версии'), ('overview', 'Комплектность'), ('approval', 'Согласование'), ('inspection', 'Инспекция'), ('settings', 'Настройки')] %}
+    <a class="nav-link{{ ' active' if tab == destination }}" href="{{ psmf_url(destination, partner_id=selected_partner_id) }}"{% if tab == destination %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    {% if has_permission('audit_view') %}
+    <a class="nav-link{{ ' active' if tab == 'audit' }}" href="{{ psmf_url('audit', partner_id=selected_partner_id) }}"{% if tab == 'audit' %} aria-current="page"{% endif %}>История МФСФ</a>
+    {% endif %}
+</nav>
+{% endif %}
 
 {% if message %}
 <div class="alert alert-success py-2" role="status">{{ message }}</div>
@@ -24,20 +35,6 @@
 {% if validation %}
 <div class="alert alert-warning py-2" role="alert">{{ validation }}</div>
 {% endif %}
-
-<ul class="nav nav-tabs mb-4">
-    <li class="nav-item"><a class="nav-link {% if tab == 'overview' %}active{% endif %}" href="/psmf?tab=overview">Обзор</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'settings' %}active{% endif %}" href="/psmf?tab=settings">Настройки</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'chapters' %}active{% endif %}" href="/psmf?tab=chapters">Главы МФСФ</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'annexes' %}active{% endif %}" href="/psmf?tab=annexes">Общие приложения</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'partner_annexes' %}active{% endif %}" href="/psmf?tab=partner_annexes">Приложения партнеров</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'partner' %}active{% endif %}" href="/psmf?tab=partner">Сборка МФСФ</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'approval' %}active{% endif %}" href="/psmf?tab=approval">Согласование</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'inspection' %}active{% endif %}" href="/psmf?tab=inspection">Инспекция</a></li>
-    {% if has_permission('audit_view') %}
-    <li class="nav-item"><a class="nav-link {% if tab == 'audit' %}active{% endif %}" href="/psmf?tab=audit">История МФСФ</a></li>
-    {% endif %}
-</ul>
 
 {% macro status_badge(status) -%}
 <span class="status-pill psmf-status-{{ status|replace('_', '-') }}">{{ status_labels.get(status, status) }}</span>
@@ -76,7 +73,7 @@
                             <td>{{ version.created_by_text or version.created_by or '' }}</td>
                             <td>{{ version.change_summary or version.change_reason or '' }}</td>
                             <td class="text-end">
-                                <a class="btn btn-outline-primary btn-sm" href="/psmf?tab={{ tab }}&component_id={{ component.id }}{% if not is_current %}&version_id={{ version.id }}{% endif %}">
+                                <a class="btn btn-outline-primary btn-sm" data-psmf-pane-url href="{{ psmf_url(tab, component.id, selected_partner_id, pane, none if is_current else version.id) }}">
                                     {% if is_current %}Открыть текущую{% else %}Открыть{% endif %}
                                 </a>
                             </td>
@@ -97,7 +94,7 @@
 <section class="surface">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h2 class="h6 section-title mb-0">Комплектность</h2>
-        <a class="btn btn-outline-primary btn-sm" href="/psmf?tab=partner"><i data-lucide="list-checks"></i> Открыть сборку МФСФ</a>
+        <a class="btn btn-outline-primary btn-sm" href="{{ psmf_url('partner', partner_id=selected_partner_id) }}"><i data-lucide="list-checks"></i> Открыть сборку МФСФ</a>
     </div>
     <div class="table-responsive">
         <table class="table table-sm align-middle">
@@ -120,576 +117,18 @@
 </section>
 {% endif %}
 
-{% if tab in ['chapters', 'annexes', 'partner_annexes'] %}
-<section class="surface mb-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-        <div>
-            <h2 class="h6 section-title mb-1">{{ structure_title }}</h2>
-            <div class="text-secondary small">{{ structure_hint }}</div>
-        </div>
-    </div>
-    {% if tab == 'partner_annexes' %}
-    <form class="row g-2 align-items-end mb-3" method="get" action="/psmf">
-        <input type="hidden" name="tab" value="partner_annexes">
-        {% if selected_root_component %}<input type="hidden" name="root_component_id" value="{{ selected_root_component.id }}">{% endif %}
-        <div class="col-md-5">
-            <label class="form-label">Партнер</label>
-            <select class="form-select" name="partner_id" onchange="this.form.submit()">
-                <option value="">Выберите партнера</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if selected_partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-2">
-            <button class="btn btn-primary w-100" type="submit">Открыть</button>
-        </div>
-    </form>
-    {% if not selected_partner_id %}
-    <div class="alert alert-info py-2 mb-3">Выберите партнера, чтобы проверить применимость партнерских приложений и связанные автотаблицы.</div>
-    {% endif %}
-    {% endif %}
-    <form class="row g-2 align-items-end" method="get" action="/psmf">
-        <input type="hidden" name="tab" value="{{ tab }}">
-        {% if tab == 'partner_annexes' and selected_partner_id %}<input type="hidden" name="partner_id" value="{{ selected_partner_id }}">{% endif %}
-        <div class="col-lg-12">
-            <label class="form-label">{{ structure_root_label }}</label>
-            <select class="form-select" name="root_component_id" onchange="this.form.submit()">
-                {% for component in structure_top_components %}
-                <option value="{{ component.id }}" {% if selected_root_component and selected_root_component.id == component.id %}selected{% endif %}>
-                    {{ component.code }} — {{ component.title_ru or component.title }}
-                </option>
-                {% endfor %}
-            </select>
-        </div>
-    </form>
-</section>
-
-{% if selected_component %}
-<section class="surface mb-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-        <div>
-            <h2 class="h5 mb-1">{{ selected_component.code }}. {{ selected_component.title_ru or selected_component.title }}</h2>
-            <div class="text-secondary small">
-                {{ type_labels.get(selected_component.component_type, selected_component.component_type) }} /
-                {{ scope_labels.get(selected_component.scope, selected_component.scope) }} /
-                блоков: {{ selected_component_blocks|length }}
-            </div>
-        </div>
-        <div class="d-flex flex-wrap gap-2 align-items-center">
-            {{ status_badge(selected_component.status) }}
-            {% if selected_component.versions %}
-            <button class="btn btn-outline-secondary btn-sm icon-button" type="button" data-bs-toggle="modal" data-bs-target="#component-version-history-{{ selected_component.id }}">
-                <i data-lucide="history"></i><span>История версий</span>
-            </button>
-            {% endif %}
-        </div>
-    </div>
-    {% if selected_version_is_archive %}
-    <div class="alert alert-info py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <span>Открыта архивная версия {{ selected_version.version }}. Редактирование недоступно.</span>
-        <a class="btn btn-outline-primary btn-sm" href="/psmf?tab={{ tab }}&component_id={{ selected_component.id }}">Вернуться к текущей версии</a>
-    </div>
-    {% endif %}
-
-    <div class="psmf-chapter-layout">
-        <aside class="psmf-chapter-list">
-            <a class="psmf-chapter-link {% if selected_component and selected_root_component and selected_component.id == selected_root_component.id %}active{% endif %}" href="/psmf?tab={{ tab }}&component_id={{ selected_root_component.id }}{% if tab == 'partner_annexes' and selected_partner_id %}&partner_id={{ selected_partner_id }}{% endif %}">
-                <span class="fw-medium">{{ selected_root_component.code }}</span>
-                <span>{{ selected_root_component.title_ru or selected_root_component.title }}</span>
-                <small>{{ type_labels.get(selected_root_component.component_type, selected_root_component.component_type) }}</small>
-            </a>
-            {% for row in visible_structure_rows %}
-            {% set component = row.component %}
-            <a class="psmf-chapter-link {% if selected_component and selected_component.id == component.id %}active{% endif %}" href="/psmf?tab={{ tab }}&component_id={{ component.id }}{% if tab == 'partner_annexes' and selected_partner_id %}&partner_id={{ selected_partner_id }}{% endif %}">
-                <span class="fw-medium" style="padding-left: {{ row.relative_depth * 0.75 }}rem">{{ component.code }}</span>
-                <span>{{ component.title_ru or component.title }}</span>
-                <small>
-                    {{ type_labels.get(component.component_type, component.component_type) }}
-                    {% if row.block_count %} / {{ row.block_count }} блок(ов){% endif %}
-                </small>
-            </a>
-            {% else %}
-            <div class="text-secondary small p-2">У выбранного элемента нет подпунктов.</div>
-            {% endfor %}
-        </aside>
-
-        <div class="psmf-block-list">
-            <section class="psmf-block-row">
-                <div class="psmf-block-row-main">
-                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                        <span class="fw-semibold">{{ selected_component.code }}</span>
-                        {{ status_badge(selected_component.status) }}
-                    </div>
-                    <h3 class="h6 mb-2">Текст раздела</h3>
-                    {% if selected_component.status == 'draft' and selected_version and not selected_version_is_archive %}
-                    <form method="post" action="/psmf/components/{{ selected_component.id }}/save">
-                        <input type="hidden" name="expected_version" value="{{ selected_component.version }}">
-                        <input type="hidden" name="expected_content_version" value="{{ component_current_version(selected_component).row_version }}">
-                        <div class="mb-3">
-                            <label class="form-label">Текст раздела</label>
-                            <textarea class="form-control psmf-editor-textarea" name="content" rows="12">{{ selected_version.content }}</textarea>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label">Краткое описание изменения</label>
-                            <input class="form-control" name="change_summary" value="{{ selected_version.change_summary or '' }}">
-                        </div>
-                        <div class="d-flex flex-wrap gap-2">
-                            <button class="btn btn-primary icon-button" type="submit"><i data-lucide="save"></i><span>Сохранить</span></button>
-                        </div>
-                    </form>
-                    {% elif selected_version %}
-                    <div class="raw-text mb-3">{{ selected_version.content }}</div>
-                    <div class="d-flex flex-wrap gap-2">
-                        {% if selected_component.status == 'under_review' and not selected_version_is_archive %}
-                        <form method="post" action="/psmf/components/{{ selected_component.id }}/approve">
-                            <input type="hidden" name="expected_version" value="{{ selected_component.version }}">
-                            <input type="hidden" name="expected_content_version" value="{{ component_current_version(selected_component).row_version }}">
-                            <input class="form-control mb-2" name="approval_comment" placeholder="Комментарий утверждения">
-                            <button class="btn btn-primary icon-button" type="submit"><i data-lucide="check"></i><span>Утвердить</span></button>
-                        </form>
-                        {% elif selected_component.status == 'approved' and not selected_version_is_archive %}
-                        <form method="post" action="/psmf/components/{{ selected_component.id }}/new-version">
-                            <input type="hidden" name="expected_version" value="{{ selected_component.version }}">
-                            <input type="hidden" name="expected_content_version" value="{{ component_current_version(selected_component).row_version }}">
-                            <button class="btn btn-outline-primary icon-button" type="submit"><i data-lucide="copy-plus"></i><span>Создать новую версию</span></button>
-                        </form>
-                        {% endif %}
-                    </div>
-                    {% else %}
-                    <div class="text-secondary">У раздела пока нет текстовой версии.</div>
-                    {% endif %}
-                </div>
-                <div class="psmf-block-row-meta">
-                    <div class="small text-secondary">Версия</div>
-                    <div class="fw-medium">{{ selected_version.version if selected_version else 'нет' }}</div>
-                    {% if selected_component.status == 'draft' and selected_version and not selected_version_is_archive %}
-                    <form class="mt-2" method="post" action="/psmf/components/{{ selected_component.id }}/submit">
-                        <input type="hidden" name="expected_version" value="{{ selected_component.version }}">
-                        <input type="hidden" name="expected_content_version" value="{{ component_current_version(selected_component).row_version }}">
-                        <button class="btn btn-outline-primary btn-sm icon-button" type="submit"><i data-lucide="send"></i><span>На проверку</span></button>
-                    </form>
-                    {% elif selected_version_is_archive %}
-                    <a class="btn btn-outline-primary btn-sm icon-button mt-2" href="/psmf?tab={{ tab }}&component_id={{ selected_component.id }}">
-                        <i data-lucide="rotate-ccw"></i><span>Текущая версия</span>
-                    </a>
-                    {% endif %}
-                </div>
-            </section>
-
-            {% for block in selected_component_blocks %}
-            {% set block_version = block.versions[0] if block.versions else none %}
-            <article class="psmf-block-row">
-                <div class="psmf-block-row-main">
-                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                        <span class="fw-semibold">{{ block.code }}</span>
-                        {{ block_type_badge(block.block_type) }}
-                        {{ status_badge(block.status) }}
-                    </div>
-                    <h3 class="h6 mb-1">{{ block.title_ru }}</h3>
-                    <div class="text-secondary small">
-                        {% if block.block_type == 'AUTO_TABLE_BLOCK' %}
-                        Данные подтягиваются автоматически из модуля {{ block.source_module or 'системы' }}.
-                        {% elif block.block_type == 'PARTNER_BLOCK' %}
-                        Партнерский текст для сборки по выбранному партнеру.
-                        {% elif block.block_type == 'EMPTY_STATE_BLOCK' %}
-                        Официальный текст об отсутствии применимых данных.
-                        {% else %}
-                        Редактируемый текстовый блок.
-                        {% endif %}
-                    </div>
-                    {% if block.original_code and block.original_code != block.code %}
-                    <div class="text-secondary small mt-1">Исторический код: {{ block.original_code }}</div>
-                    {% endif %}
-                </div>
-                <div class="psmf-block-row-meta">
-                    <div class="small text-secondary">Версия</div>
-                    <div class="fw-medium">{{ block_version.version if block_version else 'нет' }}</div>
-                    <a class="btn btn-outline-primary btn-sm icon-button mt-2" href="/psmf/blocks/{{ block.id }}/edit">
-                        <i data-lucide="{% if block.status == 'draft' and block.block_type != 'AUTO_TABLE_BLOCK' %}edit-3{% else %}eye{% endif %}"></i>
-                        <span>{% if block.status == 'draft' and block.block_type != 'AUTO_TABLE_BLOCK' %}Редактировать{% else %}Открыть{% endif %}</span>
-                    </a>
-                </div>
-            </article>
-            {% else %}
-            <div class="text-secondary">В этом разделе нет дополнительных блоков.</div>
-            {% endfor %}
-        </div>
-    </div>
-</section>
-{{ component_versions_modal(selected_component, selected_version, current_component_version, tab) }}
-{% endif %}
-{% endif %}
-
-{% if tab == 'components' %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">Фильтры</h2>
-    <form class="row g-2 align-items-end" method="get" action="/psmf">
-        <input type="hidden" name="tab" value="components">
-        <div class="col-md-3">
-            <label class="form-label">Поиск</label>
-            <input class="form-control" name="search" value="{{ filters.search }}" placeholder="Код / название">
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">Тип</label>
-            <select class="form-select" name="component_type">
-                <option value="">Все</option>
-                {% for option in type_options %}
-                <option value="{{ option }}" {% if filters.component_type == option %}selected{% endif %}>{{ type_labels.get(option, option) }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">Scope</label>
-            <select class="form-select" name="scope">
-                <option value="">Все</option>
-                {% for option in scope_options %}
-                <option value="{{ option }}" {% if filters.scope == option %}selected{% endif %}>{{ scope_labels.get(option, option) }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">Статус</label>
-            <select class="form-select" name="status_filter">
-                <option value="">Все</option>
-                {% for option in status_options %}
-                <option value="{{ option }}" {% if filters.status_filter == option %}selected{% endif %}>{{ status_labels.get(option, option) }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">Партнер</label>
-            <select class="form-select" name="partner_filter">
-                <option value="">Все</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if filters.partner_filter == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-1 d-flex gap-2">
-            <button class="btn btn-primary icon-only" type="submit" title="Найти"><i data-lucide="search"></i></button>
-            <a class="btn btn-outline-secondary icon-only" href="/psmf?tab=chapters" title="Сбросить"><i data-lucide="x"></i></a>
-        </div>
-    </form>
-</section>
-
-<section class="surface mb-4">
-    <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle">
-            <thead>
-            <tr><th>Код</th><th>Название</th><th>Тип</th><th>Scope</th><th>Статус</th><th>Версия</th><th>Блоки</th><th>Действия</th></tr>
-            </thead>
-            <tbody>
-            {% for component in components %}
-            <tr>
-                <td class="fw-medium text-nowrap">{{ component.code }}</td>
-                <td>
-                    <div class="fw-medium">{{ component.title_ru or component.title }}</div>
-                    <div class="text-secondary small">{{ component.description }}</div>
-                </td>
-                <td>{{ type_labels.get(component.component_type, component.component_type) }}</td>
-                <td>{{ scope_labels.get(component.scope, component.scope) }}</td>
-                <td>{{ status_badge(component.status) }}</td>
-                <td>{{ component.current_version }}</td>
-                <td>{{ component.blocks|length }}</td>
-                <td>
-                    <div class="d-flex flex-wrap gap-1">
-                        <a class="btn btn-outline-primary btn-sm" href="/psmf?tab=chapters&component_id={{ component.id }}"><i data-lucide="eye"></i> Открыть</a>
-                        {% if component.status == 'draft' %}
-                        <form method="post" action="/psmf/components/{{ component.id }}/submit">
-                            <input type="hidden" name="expected_version" value="{{ component.version }}">
-                            <input type="hidden" name="expected_content_version" value="{{ component_current_version(component).row_version }}">
-                            <button class="btn btn-outline-primary btn-sm" type="submit"><i data-lucide="send"></i> На проверку</button>
-                        </form>
-                        {% elif component.status == 'under_review' %}
-                        <form method="post" action="/psmf/components/{{ component.id }}/approve">
-                            <input type="hidden" name="expected_version" value="{{ component.version }}">
-                            <input type="hidden" name="expected_content_version" value="{{ component_current_version(component).row_version }}">
-                            <button class="btn btn-outline-primary btn-sm" type="submit"><i data-lucide="check"></i> Утвердить</button>
-                        </form>
-                        {% elif component.status == 'approved' %}
-                        <form method="post" action="/psmf/components/{{ component.id }}/new-version">
-                            <input type="hidden" name="expected_version" value="{{ component.version }}">
-                            <input type="hidden" name="expected_content_version" value="{{ component_current_version(component).row_version }}">
-                            <button class="btn btn-outline-primary btn-sm" type="submit"><i data-lucide="copy-plus"></i> Новая версия</button>
-                        </form>
-                        {% endif %}
-                    </div>
-                </td>
-            </tr>
-            {% else %}
-            <tr><td colspan="8" class="text-secondary">Главы МФСФ не найдены.</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-    </div>
-</section>
-
-{% if selected_component and selected_version %}
-<section class="surface">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-        <div>
-            <h2 class="h5 mb-1">{{ selected_component.code }}. {{ selected_component.title_ru or selected_component.title }}</h2>
-            <div class="text-secondary small">
-                {{ type_labels.get(selected_component.component_type, selected_component.component_type) }} /
-                {{ scope_labels.get(selected_component.scope, selected_component.scope) }} /
-                версия {{ selected_version.version }}
-            </div>
-        </div>
-        {{ status_badge(selected_component.status) }}
-    </div>
-
-    <div class="row g-3">
-        <div class="col-lg-4">
-            <dl class="compact-dl">
-                <dt>Оригинальный код</dt><dd>{{ selected_component.original_code or selected_component.code }}</dd>
-                <dt>Оригинальное название</dt><dd>{{ selected_component.original_title or selected_component.title }}</dd>
-                <dt>Обязательность</dt><dd>{{ 'Обязательный' if selected_component.is_required else 'Опциональный' }}</dd>
-                <dt>Текущий статус</dt><dd>{{ status_labels.get(selected_component.status, selected_component.status) }}</dd>
-                <dt>Утверждено</dt><dd>{{ selected_version.approved_by_text or selected_version.approved_by or 'нет' }}</dd>
-            </dl>
-            {% if selected_component.blocks %}
-            <div class="mt-3">
-                <div class="section-title small mb-2">Содержание в блоках</div>
-                <div class="d-grid gap-2">
-                    {% for block in selected_component.blocks if not block.is_deleted %}
-                    <a class="btn btn-outline-secondary btn-sm text-start" href="/psmf/blocks/{{ block.id }}/edit">
-                        <span class="fw-medium">{{ block.code }}</span>
-                        <span class="d-block small">{{ block.title_ru }}</span>
-                    </a>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
-        </div>
-        <div class="col-lg-8">
-            {% if selected_component.status == 'draft' %}
-            <form method="post" action="/psmf/components/{{ selected_component.id }}/save">
-                <input type="hidden" name="expected_version" value="{{ selected_component.version }}">
-                <input type="hidden" name="expected_content_version" value="{{ component_current_version(selected_component).row_version }}">
-                <div class="mb-3">
-                    <label class="form-label">Текст компонента</label>
-                    <textarea class="form-control" name="content" rows="9">{{ selected_version.content }}</textarea>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Краткое описание изменения</label>
-                    <input class="form-control" name="change_summary" value="{{ selected_version.change_summary or '' }}">
-                </div>
-                <button class="btn btn-primary" type="submit"><i data-lucide="save"></i> Сохранить</button>
-            </form>
-            <form class="mt-2" method="post" action="/psmf/components/{{ selected_component.id }}/submit">
-                <input type="hidden" name="expected_version" value="{{ selected_component.version }}">
-                <input type="hidden" name="expected_content_version" value="{{ component_current_version(selected_component).row_version }}">
-                <button class="btn btn-outline-primary" type="submit"><i data-lucide="send"></i> Отправить на проверку</button>
-            </form>
-            {% else %}
-            <label class="form-label">Текст компонента</label>
-            <div class="raw-text">{{ selected_version.content }}</div>
-            <div class="d-flex flex-wrap gap-2 mt-3">
-                {% if selected_component.status == 'under_review' %}
-                <form method="post" action="/psmf/components/{{ selected_component.id }}/approve">
-                    <input type="hidden" name="expected_version" value="{{ selected_component.version }}">
-                    <input type="hidden" name="expected_content_version" value="{{ component_current_version(selected_component).row_version }}">
-                    <input class="form-control mb-2" name="approval_comment" placeholder="Комментарий утверждения">
-                    <button class="btn btn-primary" type="submit"><i data-lucide="check"></i> Утвердить</button>
-                </form>
-                {% elif selected_component.status == 'approved' %}
-                <form method="post" action="/psmf/components/{{ selected_component.id }}/new-version">
-                    <input type="hidden" name="expected_version" value="{{ selected_component.version }}">
-                    <input type="hidden" name="expected_content_version" value="{{ component_current_version(selected_component).row_version }}">
-                    <button class="btn btn-outline-primary" type="submit"><i data-lucide="copy-plus"></i> Создать новую версию</button>
-                </form>
-                {% endif %}
-            </div>
-            {% endif %}
-        </div>
-    </div>
-</section>
-{% endif %}
-{% endif %}
-
-{% if tab == 'blocks' %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">Фильтры блоков</h2>
-    <form class="row g-2 align-items-end" method="get" action="/psmf">
-        <input type="hidden" name="tab" value="blocks">
-        <div class="col-md-3">
-            <label class="form-label">Поиск</label>
-            <input class="form-control" name="search" value="{{ filters.search }}" placeholder="Код / название / приложение">
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">Компонент</label>
-            <select class="form-select" name="component_filter">
-                <option value="">Все</option>
-                {% for component in all_components %}
-                {% if component.blocks|length %}
-                <option value="{{ component.id }}" {% if filters.component_filter == component.id %}selected{% endif %}>{{ component.code }} — {{ component.title_ru or component.title }}</option>
-                {% endif %}
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">Тип блока</label>
-            <select class="form-select" name="block_type">
-                <option value="">Все</option>
-                {% for option in block_type_options %}
-                <option value="{{ option }}" {% if filters.block_type == option %}selected{% endif %}>{{ block_type_labels.get(option, option) }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">Статус</label>
-            <select class="form-select" name="status_filter">
-                <option value="">Все</option>
-                {% for option in status_options %}
-                <option value="{{ option }}" {% if filters.status_filter == option %}selected{% endif %}>{{ status_labels.get(option, option) }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-2 d-flex gap-2">
-            <button class="btn btn-primary icon-only" type="submit" title="Найти"><i data-lucide="search"></i></button>
-            <a class="btn btn-outline-secondary icon-only" href="/psmf?tab=chapters" title="Сбросить"><i data-lucide="x"></i></a>
-        </div>
-    </form>
-</section>
-
-<section class="surface mb-4">
-    <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle">
-            <thead><tr><th>Блок</th><th>Компонент</th><th>Тип</th><th>Источник</th><th>Статус</th><th>Версия</th><th>Действия</th></tr></thead>
-            <tbody>
-            {% for block in blocks %}
-            {% set block_version = block.versions[0] if block.versions else none %}
-            <tr>
-                <td>
-                    <div class="fw-medium">{{ block.code }}</div>
-                    <div>{{ block.title_ru }}</div>
-                    {% if block.original_code and block.original_code != block.code %}
-                    <div class="text-secondary small">Исторический код: {{ block.original_code }}</div>
-                    {% endif %}
-                </td>
-                <td>{{ block.component.code if block.component else '' }}</td>
-                <td>{{ block_type_badge(block.block_type) }}</td>
-                <td>{{ block.source_module or 'ручной' }}</td>
-                <td>{{ status_badge(block.status) }}</td>
-                <td>{{ block_version.version if block_version else 'нет' }}</td>
-                <td>
-                    <div class="d-flex flex-wrap gap-1">
-                        <a class="btn btn-outline-primary btn-sm" href="/psmf/blocks/{{ block.id }}/edit"><i data-lucide="edit-3"></i> Редактировать</a>
-                        {% if block.status == 'draft' %}
-                        <form method="post" action="/psmf/blocks/{{ block.id }}/submit">
-                            <input type="hidden" name="expected_version" value="{{ block.version }}">
-                            <input type="hidden" name="expected_content_version" value="{{ block_current_version(block).row_version }}"><button class="btn btn-outline-primary btn-sm" type="submit"><i data-lucide="send"></i> На проверку</button></form>
-                        {% elif block.status == 'under_review' %}
-                        <form method="post" action="/psmf/blocks/{{ block.id }}/approve">
-                            <input type="hidden" name="expected_version" value="{{ block.version }}">
-                            <input type="hidden" name="expected_content_version" value="{{ block_current_version(block).row_version }}"><button class="btn btn-outline-primary btn-sm" type="submit"><i data-lucide="check"></i> Утвердить</button></form>
-                        {% elif block.status == 'approved' %}
-                        <form method="post" action="/psmf/blocks/{{ block.id }}/new-version">
-                            <input type="hidden" name="expected_version" value="{{ block.version }}">
-                            <input type="hidden" name="expected_content_version" value="{{ block_current_version(block).row_version }}"><button class="btn btn-outline-primary btn-sm" type="submit"><i data-lucide="copy-plus"></i> Новая версия</button></form>
-                        {% endif %}
-                    </div>
-                </td>
-            </tr>
-            {% else %}
-            <tr><td colspan="7" class="text-secondary">Блоки МФСФ не найдены.</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-    </div>
-</section>
-
-{% if selected_block and selected_block_version %}
-<section class="surface">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-        <div>
-            <h2 class="h5 mb-1">{{ selected_block.title_ru }}</h2>
-            <div class="text-secondary small">
-                {{ selected_block.component.code if selected_block.component else '' }} /
-                {{ block_type_labels.get(selected_block.block_type, selected_block.block_type) }} /
-                версия {{ selected_block_version.version }}
-            </div>
-        </div>
-        {{ status_badge(selected_block.status) }}
-    </div>
-    <div class="row g-3">
-        <div class="col-lg-4">
-            <dl class="compact-dl">
-                <dt>Код</dt><dd>{{ selected_block.code }}</dd>
-                <dt>Исторический код</dt><dd>{{ selected_block.original_code or 'нет' }}</dd>
-                <dt>Источник</dt><dd>{{ selected_block.source_module or 'ручной ввод' }}</dd>
-                <dt>Согласование партнера</dt><dd>{{ selected_block_version.partner_review_status or 'нет' }}</dd>
-            </dl>
-        </div>
-        <div class="col-lg-8">
-            {% if selected_block.status == 'draft' and selected_block.block_type != 'AUTO_TABLE_BLOCK' %}
-            <form method="post" action="/psmf/blocks/{{ selected_block.id }}/save">
-                <input type="hidden" name="expected_version" value="{{ selected_block.version }}">
-                <input type="hidden" name="expected_content_version" value="{{ block_current_version(selected_block).row_version }}">
-                <div class="mb-3">
-                    <label class="form-label">Текст блока</label>
-                    <textarea class="form-control" name="content" rows="9">{{ selected_block_version.content }}</textarea>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Краткое описание изменения</label>
-                    <input class="form-control" name="change_summary" value="{{ selected_block_version.change_summary or '' }}">
-                </div>
-                <button class="btn btn-primary" type="submit"><i data-lucide="save"></i> Сохранить</button>
-            </form>
-            <form class="mt-2" method="post" action="/psmf/blocks/{{ selected_block.id }}/submit">
-                <input type="hidden" name="expected_version" value="{{ selected_block.version }}">
-                <input type="hidden" name="expected_content_version" value="{{ block_current_version(selected_block).row_version }}">
-                <button class="btn btn-outline-primary" type="submit"><i data-lucide="send"></i> Отправить на проверку</button>
-            </form>
-            {% else %}
-            <label class="form-label">Текст блока</label>
-            <div class="raw-text">{{ selected_block_version.content }}</div>
-            <div class="d-flex flex-wrap gap-2 mt-3">
-                {% if selected_block.status == 'under_review' %}
-                <form method="post" action="/psmf/blocks/{{ selected_block.id }}/approve">
-                    <input type="hidden" name="expected_version" value="{{ selected_block.version }}">
-                    <input type="hidden" name="expected_content_version" value="{{ block_current_version(selected_block).row_version }}">
-                    <input class="form-control mb-2" name="approval_comment" placeholder="Комментарий утверждения">
-                    <button class="btn btn-primary" type="submit"><i data-lucide="check"></i> Утвердить</button>
-                </form>
-                {% elif selected_block.status == 'approved' %}
-                <form method="post" action="/psmf/blocks/{{ selected_block.id }}/new-version">
-                    <input type="hidden" name="expected_version" value="{{ selected_block.version }}">
-                    <input type="hidden" name="expected_content_version" value="{{ block_current_version(selected_block).row_version }}">
-                    <button class="btn btn-outline-primary" type="submit"><i data-lucide="copy-plus"></i> Создать новую версию</button>
-                </form>
-                {% endif %}
-                {% if selected_block.block_type == 'PARTNER_BLOCK' %}
-                <form method="post" action="/psmf/blocks/{{ selected_block.id }}/partner-review">
-                    <input type="hidden" name="expected_version" value="{{ selected_block.version }}">
-                    <input type="hidden" name="expected_content_version" value="{{ block_current_version(selected_block).row_version }}">
-                    <input class="form-control mb-2" name="partner_review_comment" placeholder="Комментарий партнера">
-                    <button class="btn btn-outline-primary" type="submit"><i data-lucide="handshake"></i> Согласовать партнерский блок</button>
-                </form>
-                {% endif %}
-            </div>
-            {% endif %}
-        </div>
-    </div>
-</section>
-{% endif %}
+{% if is_workspace %}
+{% include "_psmf_workspace.html" %}
 {% endif %}
 
 {% if tab == 'partner' %}
 <section class="surface mb-4">
     <h2 class="h6 section-title">Сборка МФСФ</h2>
-    <div class="text-secondary small mb-3">Выберите партнера для предварительного контроля, PDF/DOCX-выгрузки и финальной snapshot-сборки.</div>
+    <div class="text-secondary small mb-3" data-help-hint>Выберите партнера для предварительного контроля, PDF/DOCX-выгрузки и финальной snapshot-сборки.</div>
     <form class="row g-2 align-items-end" method="get" action="/psmf">
         <input type="hidden" name="tab" value="partner">
         <div class="col-md-5">
-            <label class="form-label">Партнер</label>
-            <select class="form-select" name="partner_id" required>
-                <option value="">Выберите партнера</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if selected_partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+            {{ partner_picker(partners, 'psmf-build-partner', 'partner_id', 'Партнёр', 'Выберите партнёра', selected_partner_id, required=true, remember=true) }}
         </div>
         <div class="col-md-2">
             <button class="btn btn-primary w-100" type="submit"><i data-lucide="list-checks"></i> Показать</button>
@@ -828,7 +267,10 @@
                 <td>{{ row.version.version if row.version else 'нет' }}</td>
                 <td>
                     {% for block_row in row.blocks %}
-                    <div class="mb-1">{{ block_type_badge(block_row.block.block_type) }} {{ block_row.block.title_ru }}</div>
+                    <div class="mb-1">
+                        {{ block_type_badge(block_row.block.block_type) }}
+                        {% if block_row.inline_text %}{{ status_badge(block_row.version.status) }}{% else %}{{ block_row.block.title_ru }}{% endif %}
+                    </div>
                     {% endfor %}
                 </td>
             </tr>
@@ -865,11 +307,12 @@
     {% for row in partner_preview.rows %}
     <div class="border-top pt-3 mt-3">
         <h3 class="h6">{{ row.component.code }}. {{ row.component.title_ru or row.component.title }}</h3>
-        <div class="raw-text mb-2">{{ row.content }}</div>
+        <div class="raw-text mb-2">{{ row.content|psmf_text }}</div>
+        {% if row.linked_source %}{{ linked_source_table(row.linked_source) }}{% endif %}
         {% for block_row in row.blocks %}
         <div class="raw-text mb-2">
-            <div class="fw-medium mb-1">{{ block_row.block.title_ru }}</div>
-            {{ block_row.content }}
+            {% if not block_row.inline_text %}<div class="fw-medium mb-1">{{ block_row.block.title_ru }}</div>{% endif %}
+            {{ block_row.content|psmf_text }}
         </div>
         {% endfor %}
     </div>
@@ -909,7 +352,12 @@
             {% endfor %}
             {% for block in all_blocks if block.status == 'under_review' %}
             <tr>
-                <td>Блок</td><td>{{ block.code }}</td><td>{{ block.title_ru }}</td><td>{{ status_badge(block.status) }}</td>
+                {% if block.block_type == partner_text_block_type %}
+                <td>Индивидуальный блок</td><td>{{ block.component.code }}</td><td>{{ block.partner.partner_name }}</td>
+                {% else %}
+                <td>Блок</td><td>{{ block.code }}</td><td>{{ block.title_ru }}</td>
+                {% endif %}
+                <td>{{ status_badge(block.status) }}</td>
                 <td>
                     <div class="d-flex flex-wrap gap-1">
                         <a class="btn btn-outline-primary btn-sm" href="/psmf/blocks/{{ block.id }}/edit">Перейти</a>
@@ -999,13 +447,7 @@
     <form class="row g-2 align-items-end" method="get" action="/psmf">
         <input type="hidden" name="tab" value="inspection">
         <div class="col-md-5">
-            <label class="form-label">Партнерская сборка</label>
-            <select class="form-select" name="partner_id">
-                <option value="">Все партнеры</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if selected_partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+            {{ partner_picker(partners, 'psmf-builds-filter-partner', 'partner_id', 'Партнёрская сборка', 'Все партнёры', selected_partner_id, remember=true) }}
         </div>
         <div class="col-md-2"><button class="btn btn-primary w-100" type="submit">Открыть</button></div>
     </form>

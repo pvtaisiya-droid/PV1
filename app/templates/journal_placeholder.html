@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ _(page_title) }} — {{ _('Journals') }}{% endblock %}
+{% block body_class %}journal-workspace-page{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='message_journal.css') }}?v=20261120-quality-1">
+<section class="journal-workspace" aria-labelledby="journal-title">
+    {% include "_journal_navigation.html" %}
+    <header class="journal-heading"><h1 id="journal-title">{{ _(page_title) }}</h1></header>
+    {% if quality_topics %}
+    <nav class="journal-presets" aria-label="{{ _('Контроль качества') }}">
+        {% for key, label in quality_topics.items() %}<a class="journal-preset {% if key == topic %}active{% endif %}" href="/journals/quality-control?topic={{ key }}" {% if key == topic %}aria-current="page"{% endif %}>{{ _(label) }}</a>{% endfor %}
+    </nav>
+    {% endif %}
+    <div class="journal-placeholder">
+        <span class="journal-placeholder-icon" aria-hidden="true"><i data-lucide="construction"></i></span>
+        {% if quality_topics %}<h2>{{ _(quality_topics[topic]) }}</h2>{% endif %}
+        <p>{{ _('раздел находится в разработке') }}</p>
+    </div>
+</section>
+<script src="{{ url_for('static', path='message_journal.js') }}?v=20261119-1"></script>
+{% endblock %}

@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% from "_psur_card.html" import card_header %}
+{% set base = '/psur/reports/' ~ report.number %}
+{% set plan_url = '/psur/' ~ plan.id %}
+{% set request_statuses = {'Not Sent': 'Подготовлен', 'Sent': 'Ожидается ответ', 'Received': 'Ответ получен', 'Overdue': 'Просрочен', 'Closed': 'Закрыт'} %}
+{% set decisions = {'review': 'На проверке', 'include': 'Включить', 'exclude': 'Исключить'} %}
+{% block title %}{{ report_label(report) }} · {{ prep_sections[current] }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/psur_workspace.css?v=4">
+<div class="psur-workspace">
+    {{ card_header(report, holder, inn, day, period, stage, report_label, 'preparation', suggested_number) }}
+    <nav class="psur-prep-tabs mb-3" aria-label="Подготовка ПООБ">
+        {% for key, name in prep_sections.items() %}
+        <a href="{{ prep_url(report, key) }}"{% if key == current %} aria-current="page"{% endif %}>{{ name }}</a>
+        {% endfor %}
+    </nav>
+    {% include "_psur_messages.html" %}
+    {% if readonly %}<p class="alert alert-info py-2">Материалы отчёта доступны для просмотра.</p>{% endif %}
+    {% if current == 'cases' %}
+    {% set rows = plan.psur_cases|rejectattr('is_deleted')|list %}
+    {% set edit = not readonly and has_permission('edit') %}
+    <section class="surface">
+        <h2 class="h5">Случаи ИСНР · {{ period(report) }}</h2>
+        {% if rows %}
+        <form method="post" action="{{ base }}/preparation/cases">
+            {% include "_psur_tokens.html" %}
+            <div class="table-responsive psur-table">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th scope="col">Случай</th><th scope="col">Период</th><th scope="col">Решение / основание</th></tr></thead>
+                    <tbody>
+                        {% for row in rows %}
+                        {% set decision = case_decision(row) %}
+                        {% set basis = row.reason_excluded if decision == 'exclude' else (row.assessment_comment or '')|replace('Требует проверки:', '', 1)|trim %}
+                        <tr>
+                            <td>{% if row.case %}<a href="/cases/{{ row.case_id }}">{{ row.case.case_number }}</a>{% else %}{{ row.case_id }}{% endif %}</td>
+                            <td class="text-nowrap">{{ period(report) }}</td>
+                            <td>
+                                {% if edit %}
+                                <input type="hidden" name="version-{{ row.id }}" value="{{ row.version }}">
+                                <div class="psur-filters">
+                                    <label>Решение
+                                        <select class="form-select form-select-sm" name="decision-{{ row.id }}">
+                                            {% for key, name in decisions.items() %}<option value="{{ key }}"{% if decision == key %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                                        </select>
+                                    </label>
+                                    <label>Основание <input class="form-control form-control-sm" name="basis-{{ row.id }}" value="{{ basis }}"></label>
+                                </div>
+                                {% else %}{{ decisions[decision] }}{% if basis %}<small class="d-block text-secondary">{{ basis }}</small>{% endif %}{% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if edit %}<button class="btn btn-primary btn-sm mt-3">Сохранить решения</button>{% endif %}
+        </form>
+        {% else %}<p class="text-secondary">В этот отчёт пока не добавлены случаи ИСНР.</p>{% endif %}
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            {% if edit %}
+            <form method="post" action="{{ plan_url }}/find-cases">
+                {% include "_psur_tokens.html" %}
+                <input type="hidden" name="expected_inputs" value="{{ input_snapshot }}">
+                <input type="hidden" name="from_preparation" value="true">
+                <button class="btn btn-outline-primary btn-sm">Подобрать случаи за период</button>
+            </form>
+            {% endif %}
+        </div>
+    </section>
+    {% elif current == 'requests' %}
+    <section class="surface">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <h2 class="h5 mb-0">Запросы данных для ПООБ</h2>
+            <div class="d-flex flex-wrap gap-2">
+                {% if has_permission('export') %}
+                <a class="btn btn-outline-secondary btn-sm icon-button" href="/api/psur/{{ plan.id }}/cases/tabulation.xlsx" title="Перечень ИСНР и сводка реакций в XLSX">
+                    <i data-lucide="download"></i><span>Выгрузка ИСНР для ПООБ</span>
+                </a>
+                {% endif %}
+                <a class="btn btn-outline-secondary btn-sm icon-button{% if request_data == 'safety' %} active{% endif %}"
+                   href="{{ prep_url(report, 'requests') }}&amp;data=safety#safety-reference"{% if request_data == 'safety' %} aria-current="true"{% endif %}>
+                    <i data-lucide="files"></i><span>Справочная информация по безопасности</span>
+                </a>
+                <a class="btn btn-outline-secondary btn-sm icon-button{% if request_data == 'registrations' %} active{% endif %}"
+                   href="{{ prep_url(report, 'requests') }}&amp;data=registrations#psur-registrations"{% if request_data == 'registrations' %} aria-current="true"{% endif %}>
+                    <i data-lucide="file-check"></i><span>РУ — актуальные и изменения</span>
+                </a>
+            </div>
+        </div>
+        {% if safety_references is not none %}
+        <div class="mb-4">{% include "_psur_safety_reference.html" %}</div>
+        {% endif %}
+        {% if registrations is not none %}
+        {% include "_psur_registration_data.html" %}
+        {% endif %}
+        <div class="table-responsive psur-table">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th scope="col">Предмет</th><th scope="col">Партнёр</th><th scope="col">Состояние</th></tr></thead>
+                <tbody>
+                    {% for row in plan.partner_requests if not row.is_deleted %}
+                    <tr>
+                        <td>{{ _(row.request_type) }}{% if row.due_date %}<small class="d-block text-secondary">Срок · {{ day(row.due_date) }}</small>{% endif %}
+                            {% if row.document and row.document.file_path %}<a href="{{ base }}/materials/{{ row.document.id }}">{{ row.document.file_name }}</a>{% endif %}
+                        </td>
+                        <td>{{ row.partner.partner_name if row.partner else '—' }}</td>
+                        <td>{{ request_statuses.get(row.status, _(row.status)) }}
+                            {% if not readonly and (has_permission('edit') or has_permission('comment')) %}
+                            <details><summary>Уточнить состояние</summary>
+                                <form method="post" action="{{ plan_url }}/partner-requests/{{ row.id }}" class="psur-filters mt-2">
+                                    {% include "_psur_tokens.html" %}
+                                    <input type="hidden" name="from_preparation" value="true">
+                                    <input type="hidden" name="expected_row_version" value="{{ row.version }}">
+                                    {% for name, value in {'partner_id': row.partner_id, 'request_type': row.request_type, 'contact_person_id': row.contact_person_id, 'request_date': row.request_date, 'due_date': row.due_date, 'document_id': row.document_id}.items() %}
+                                    <input type="hidden" name="{{ name }}" value="{{ value or '' }}">
+                                    {% endfor %}
+                                    <label>Состояние <select class="form-select form-select-sm" name="status_value">
+                                        {% for key, name in request_statuses.items() %}<option value="{{ key }}"{% if row.status == key %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                                    </select></label>
+                                    <label>Ответ <input class="form-control form-control-sm" name="response_summary" value="{{ row.response_summary or '' }}"></label>
+                                    <button class="btn btn-outline-primary btn-sm">Сохранить</button>
+                                </form>
+                            </details>
+                            {% elif row.response_summary %}<small class="d-block text-secondary">{{ row.response_summary }}</small>{% endif %}
+                        </td>
+                    </tr>
+                    {% else %}<tr><td colspan="3" class="text-secondary">Запросов по этому отчёту пока нет.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if not readonly and holder and (has_permission('create') or has_permission('create_related_requests')) %}
+        <form method="post" enctype="multipart/form-data" action="{{ base }}/preparation/requests" class="mt-3">
+            {% include "_psur_tokens.html" %}
+            <div class="psur-filters">
+                <label>Предмет запроса <input class="form-control form-control-sm" name="subject" maxlength="100" required></label>
+                <label>Срок ответа <input class="form-control form-control-sm" name="due_date" type="date"></label>
+                {% if has_permission('upload') %}<label>Документ запроса <input class="form-control form-control-sm" name="attachment" type="file"></label>{% endif %}
+            </div>
+            <button class="btn btn-primary btn-sm mt-3">Сохранить запись о запросе</button>
+        </form>
+        {% endif %}
+    </section>
+    {% elif current == 'sections' %}
+    <section class="surface">
+        <h2 class="h5">Разделы отчёта</h2>
+        <div class="table-responsive psur-table">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th scope="col">Раздел</th><th scope="col">Проверка</th></tr></thead>
+                <tbody>
+                    {% for row in sections %}
+                    <tr><td><a href="{{ prep_url(report, 'sections') }}&amp;edit_section={{ row.id|urlencode }}#section-text"{% if row == selected %} aria-current="true"{% endif %}>{{ row.section_code }}. {{ _(row.section_title) }}</a></td>
+                        <td>{{ 'Проверен' if row.human_confirmed else _(row.section_status) }}</td></tr>
+                    {% else %}<tr><td colspan="2" class="text-secondary">Разделов пока нет.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if selected %}
+        <div id="section-text" class="mt-3">
+            {% if not readonly and (has_permission('edit') or has_permission('comment') or has_permission('approve')) %}
+            <form method="post" action="{{ plan_url }}/sections/{{ selected.id }}">
+                {% include "_psur_tokens.html" %}
+                <input type="hidden" name="from_preparation" value="true">
+                <input type="hidden" name="expected_row_version" value="{{ selected.version }}">
+                <input type="hidden" name="assigned_to" value="{{ selected.assigned_to or '' }}">
+                <input type="hidden" name="reviewed_by" value="{{ selected.reviewed_by or '' }}">
+                <input type="hidden" name="comment" value="{{ selected.comment or '' }}">
+                <label class="d-block">{{ selected.section_code }}. {{ _(selected.section_title) }}
+                    <textarea class="form-control form-control-sm" name="section_text" rows="5">{{ selected.section_text or '' }}</textarea>
+                </label>
+                <label class="form-check mt-2"><input class="form-check-input" type="checkbox" name="human_confirmed" value="true"{% if selected.human_confirmed %} checked{% endif %}> Раздел проверен специалистом</label>
+                <button class="btn btn-primary btn-sm mt-2">Сохранить раздел</button>
+            </form>
+            {% else %}<h3 class="h6">{{ selected.section_code }}. {{ _(selected.section_title) }}</h3><div class="psur-section-text">{{ selected.section_text or 'Текст раздела пока отсутствует.' }}</div>{% endif %}
+        </div>
+        {% endif %}
+        {% if safety_references is not none %}
+        {% include "_psur_safety_reference.html" %}
+        {% endif %}
+    </section>
+    {% elif current == 'materials' %}
+    {% include "_psur_materials.html" %}
+    {% else %}
+    <section class="surface">
+        <h2 class="h5">Задачи по {{ report_label(report) }}</h2>
+        <div class="table-responsive psur-table">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th scope="col">Задача</th><th scope="col">Внутренний срок</th><th scope="col">Состояние</th></tr></thead>
+                <tbody>
+                    {% for task in tasks %}
+                    <tr><td>{{ task.title }}{% if task.assigned_to %}<small class="d-block text-secondary">{{ task.assigned_to.full_name }}</small>{% endif %}</td><td class="text-nowrap">{{ day(task.due_date) }}</td><td>{{ _(task.status) }}</td></tr>
+                    {% else %}<tr><td colspan="3" class="text-secondary">Задач по этому отчёту пока нет.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if not readonly and (has_permission('create') or has_permission('create_related_requests') or has_permission('comment')) %}
+        <form method="post" action="{{ plan_url }}/tasks" class="mt-3">
+            {% include "_psur_tokens.html" %}
+            <input type="hidden" name="from_preparation" value="true">
+            <div class="psur-filters">
+                <label>Задача <input class="form-control form-control-sm" name="title" required></label>
+                <label>Внутренний срок <input class="form-control form-control-sm" name="due_date" type="date"></label>
+                <label>Исполнитель <select class="form-select form-select-sm" name="assigned_to_user_id">
+                    <option value="">Без исполнителя</option>
+                    {% for user in users %}<option value="{{ user.id }}">{{ user.full_name }}</option>{% endfor %}
+                </select></label>
+            </div>
+            <button class="btn btn-primary btn-sm mt-3">Сохранить задачу</button>
+        </form>
+        {% endif %}
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

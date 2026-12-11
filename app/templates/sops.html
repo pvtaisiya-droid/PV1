@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% block title %}{{ _('SOPs and Instructions') }} - {{ _('PV System') }}{% endblock %}
 
 {% macro sop_form(action, sop=None) -%}
@@ -94,13 +95,20 @@
 </form>
 {%- endmacro %}
 
+{% block body_class %}workflow-page{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+<link rel="stylesheet" href="{{ url_for('static', path='workflow.css') }}?v=20261130">
+<section class="workflow-frame">
+<header class="workflow-heading">
     <div>
-        <h1 class="h3 mb-1">{{ _('SOPs and Instructions') }}</h1>
+        <h1>СОП и формы</h1>
         <div class="text-secondary small">{{ filtered_count|default(sops|length) }} {{ _('records') }}</div>
     </div>
-</div>
+    {% if has_permission('create') or has_permission('manage_reference_data') or has_permission('manage_sop_versions') %}
+    <a class="btn btn-primary btn-sm" href="/sops/approved/new">Добавить утверждённую версию</a>
+    {% endif %}
+</header>
+<div class="workflow-scroll">
 
 {% if message %}<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>{% endif %}
 {% if error %}<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>{% endif %}
@@ -109,6 +117,19 @@
 <section class="surface mb-4">
     <h2 class="h6 section-title">{{ _('Filters') }}</h2>
     <form class="row g-2 align-items-end" method="get" action="/sops">
+        <div class="col-md-3"><label class="form-label" for="sop-ownership">Принадлежность</label>
+            <select class="form-select" name="ownership" id="sop-ownership"><option value="">Все документы</option>
+                {% for key, label in ownership_options %}<option value="{{ key }}"{% if filters.ownership == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="col-md-3">{{ partner_picker(companies, 'sop-company', 'company_id', 'Компания', 'Все компании', filters.company_id, remember=true) }}
+        </div>
+        <div class="col-md-3"><label class="form-label" for="sop-version-state">Состояние версии</label>
+            <select class="form-select" name="version_state" id="sop-version-state"><option value="">Все записи</option>
+                {% for key, label in [('current','Действующие'), ('approved','Все утверждённые'), ('archived','Архивные')] %}
+                <option value="{{ key }}"{% if filters.version_state == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </div>
         <div class="col-md-3">
             <label class="form-label">{{ _('Search') }}</label>
             <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('SOP code') }} / {{ _('Title') }} / {{ _('Process area') }}">
@@ -160,25 +181,18 @@
     </form>
 </section>
 
-{% if has_permission('create') or has_permission('manage_reference_data') or has_permission('manage_sop_versions') %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Add SOP') }}</h2>
-    {{ sop_form('/sops') }}
-</section>
-{% endif %}
-
-<section class="surface">
+<section class="workflow-panel">
+    <header class="workflow-panel-head"><h2>Реестр СОП</h2></header>
     <div class="table-responsive">
         <table class="table table-hover align-middle">
             <thead>
             <tr>
                 <th>{{ _('SOP code') }}</th>
                 <th>{{ _('Title') }}</th>
-                <th>{{ _('Document type') }}</th>
+                <th>Компания</th>
                 <th>{{ _('Version') }}</th>
                 <th>{{ _('Status') }}</th>
-                <th>{{ _('Process area') }}</th>
-                <th>{{ _('Owner') }}</th>
+                <th>Формы</th>
                 <th>{{ _('Effective date') }}</th>
                 <th>{{ _('Next review date') }}</th>
                 <th>{{ _('Training required') }}</th>
@@ -191,13 +205,14 @@
             <tr>
                 <td class="fw-medium">{{ sop.sop_code }}</td>
                 <td><a href="/sops/{{ sop.id }}">{{ sop.title }}</a></td>
-                <td>{{ _(sop.document_type) }}</td>
-                <td>{{ sop.version }}</td>
+                {% set scope = scopes.get(sop.id) %}
+                {% set current = current_versions.get(sop.id) %}
+                <td>{{ scope.partner.partner_name if scope and scope.partner else ownership_labels.get(scope.ownership) if scope else 'Не указана' }}</td>
+                <td>{% if current %}<a href="/sops/{{ sop.id }}/versions/{{ current.id }}">{{ current.version_label }}</a>{% else %}—{% endif %}</td>
                 <td><span class="status-pill">{{ _(sop.status) }}</span></td>
-                <td>{{ _(sop.process_area) }}</td>
-                <td>{{ sop.owner }}</td>
-                <td>{{ sop.effective_date }}</td>
-                <td>{{ sop.next_review_date }}</td>
+                <td><a href="/sops/{{ sop.id }}/forms">{{ form_counts.get(sop.id, 0) }}</a></td>
+                <td>{{ current.effective_date if current else sop.effective_date }}</td>
+                <td>{{ current.next_review_date if current else sop.next_review_date }}</td>
                 <td>{% if sop.training_required %}<span class="badge text-bg-warning">{{ _('yes') }}</span>{% else %}<span class="badge text-bg-light">{{ _('no') }}</span>{% endif %}</td>
                 <td>
                     {% if sop.file_url %}<a href="{{ sop.file_url }}" title="{{ _('Open') }}"><i data-lucide="external-link"></i></a>{% elif sop.file_path %}<span class="badge text-bg-light">{{ _('File') }}</span>{% endif %}
@@ -213,15 +228,20 @@
             </tr>
             {% if has_permission('edit') or has_permission('manage_reference_data') or has_permission('manage_sop_versions') %}
             <tr class="collapse" id="sop-edit-{{ sop.id }}">
-                <td colspan="12">{{ sop_form('/sops/' ~ sop.id ~ '/edit', sop) }}</td>
+                <td colspan="11">{{ sop_form('/sops/' ~ sop.id ~ '/edit', sop) }}</td>
             </tr>
             {% endif %}
             {% else %}
-            <tr><td colspan="12" class="text-secondary">{% if filters.active and total_count %}{{ _('No records match the filters.') }}{% else %}{{ _('No SOPs yet.') }}{% endif %}</td></tr>
+            <tr><td colspan="11" class="workflow-empty">{% if filters.active and total_count %}{{ _('No records match the filters.') }}{% else %}{{ _('No SOPs yet.') }}{% endif %}</td></tr>
             {% endfor %}
             </tbody>
         </table>
     </div>
-    {% include "_pagination.html" %}
+</section>
+{% if has_permission('create') or has_permission('manage_reference_data') or has_permission('manage_sop_versions') %}
+<details class="surface"><summary>Добавить черновик</summary><div class="mt-3">{{ sop_form('/sops') }}</div></details>
+{% endif %}
+</div>
+<footer class="workflow-footer">{% include "_pagination.html" %}</footer>
 </section>
 {% endblock %}

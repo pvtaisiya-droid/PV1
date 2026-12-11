@@ -1,6 +1,6 @@
 """Persist the short incoming record and its independently editable processing routes."""
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date
 import hashlib
 from uuid import uuid4
 
@@ -192,8 +192,10 @@ def route_details(db, report, form, kind, *, can_save_contacts=False):
                 result[field] = contact_values[field]
         result["due_manual"] = flag(form, prefix + "due_manual")
         due = text(form, prefix + "due_date", 10)
-        result["due_date"] = ((date.fromisoformat(due).isoformat() if due else None) if result["due_manual"]
-                              else (report.received_date + timedelta(days=30)).isoformat())
+        # No SOP deadline has been approved. Preserve an entered date without
+        # deriving a new one from the receipt date.
+        result["due_date"] = date.fromisoformat(due).isoformat() if due else None
+        result["due_manual"] = True
     elif kind == "pv":
         existing_card = ae_card.route_for(report)
         existing_card = existing_card and (existing_card.details or {}).get("card")
@@ -234,11 +236,21 @@ def save_routes(db, report, form, new_documents, *, can_save_contacts=False):
                                                                      Attachment.is_deleted.is_(False)).all()}
     for key, _, code in ROUTES:
         route = existing.get(key)
+        managed_medical = key == "medical" and route is not None and (route.details or {}).get("medical_workflow")
+        managed_quality = key == "quality" and route is not None and (route.details or {}).get("quality_workflow")
         if key not in selected:
+            if managed_medical:
+                raise ValueError("Медицинский запрос уже обрабатывается. Его сведения и история сохраняются в отдельной карточке.")
+            if managed_quality:
+                raise ValueError("Обращение по качеству уже обрабатывается. Его сведения и история сохраняются в отдельной карточке.")
             if route and route.is_active:
                 route.is_active = False
                 log_audit(db, entity_type="SafetyReportRoute", entity_id=route.id, action="update",
                           field_name="is_active", old_value=True, new_value=False, user_id=crud.audit_user_id(db), source_module="PV Intake")
+            continue
+        if managed_medical or managed_quality:
+            # The original form owns the incoming message, not answer versions,
+            # approval decisions or attachments of an independently saved card.
             continue
         details = route_details(db, report, form, key, can_save_contacts=can_save_contacts)
         is_new = route is None
@@ -248,6 +260,8 @@ def save_routes(db, report, form, new_documents, *, can_save_contacts=False):
             db.add(route)
             db.flush()
         old_details = route.details
+        if key == "medical" and not is_new:
+            details = {**(old_details or {}), **details}
         was_active = route.is_active
         route.details = details
         route.is_active = True
@@ -300,16 +314,17 @@ def save_intake(db, form, *, report=None, actor_id=None, can_save_contacts=False
     prepared = uploads(form)
     hashes = [row[3] for row in prepared]
     source_text = payload.original_text or payload.raw_text
-    text_changed = report is None or message_fingerprint(source_text) != message_fingerprint(report.original_text or report.raw_text)
-    if (text_changed or hashes) and not payload.allow_duplicate_message:
-        matches = message_candidates(db, text=source_text if text_changed else None, received_date=payload.received_date,
-                                     sender_email=payload.sender_email, sender_phone=payload.sender_phone,
-                                     checksums=hashes, exclude_id=report.id if report else None)
-        if matches:
-            raise DuplicateMessageError(matches)
     if report is None:
-        report = crud.create_safety_report(db, payload)
+        report = crud.create_safety_report(db, payload, checksums=hashes)
     else:
+        if not payload.allow_duplicate_message:
+            if message_fingerprint(source_text) == message_fingerprint(report.original_text or report.raw_text):
+                source_text = None
+            matches = message_candidates(db, text=source_text, received_date=payload.received_date,
+                sender_email=payload.sender_email, sender_phone=payload.sender_phone,
+                checksums=hashes, exclude_id=report.id)
+            if matches:
+                raise DuplicateMessageError(matches)
         values = crud.clean_form_data(payload.model_dump())
         products = crud.validate_message_product_ids(db, payload.product_ids)
         prepare_message_contacts(db, values, save_sender=payload.save_sender_contact,
@@ -333,6 +348,12 @@ def save_intake(db, form, *, report=None, actor_id=None, can_save_contacts=False
     active_routes = db.query(SafetyReportRoute).filter_by(safety_report_id=report.id, is_active=True, is_deleted=False).all()
     all_products = list(report.product_ids)
     for route in active_routes:
+        if route.route_kind == "medical" and (route.details or {}).get("medical_workflow"):
+            # An independently edited medical question must not change the
+            # original source product list or a linked, controlled ICSR.
+            continue
+        if route.route_kind == "quality" and (route.details or {}).get("quality_workflow"):
+            continue
         for identifier in (route.details or {}).get("product_ids", []):
             if identifier not in all_products:
                 all_products.append(identifier)

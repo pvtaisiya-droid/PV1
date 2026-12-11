@@ -164,26 +164,39 @@ def test_finalized_e2b_batch_rejects_real_recheck_and_disables_button(client, fi
 @pytest.mark.parametrize("permission", ("create", "manage_reference_data"))
 def test_onboarding_start_requires_post_with_csrf(client, permission):
     from app.database import SessionLocal
-    from app.models import PartnerOnboardingWizard, User
+    from app.models import Partner, PartnerOnboardingWizard, User
 
     set_permissions(["view", permission])
     before = state_snapshot()
+    register = client.get("/partners")
+    assert 'href="/partner-onboarding/new"' in register.text
+    assert 'name="partner_code"' not in register.text
     for method in ("GET", "HEAD"):
         response = client.request(method, "/partner-onboarding/new?start=1&action=create", follow_redirects=False)
         assert response.status_code == (200 if method == "GET" else 405)
     page = client.get("/partner-onboarding/new")
+    assert "Новый партнёр</h1>" in page.text
+    assert 'aria-label="Разделы"' in page.text and "Контакты" in page.text
+    assert "Латинские заглавные буквы, цифры и дефис" in page.text
+    assert 'placeholder="ABC"' in page.text
+    assert "Начать подключение" not in page.text and 'value="registration_in_progress"' not in page.text
     dashboard = client.get("/dashboard")
     form = Forms(page.text).forms["/partner-onboarding/new"]
-    assert Forms(dashboard.text).forms["/partner-onboarding/new"] == form
+    assert "/partner-onboarding/new" not in Forms(dashboard.text).forms
     assert state_snapshot() == before
     for invalid in ({}, {"csrf": "invalid-token"}):
         assert client.post("/partner-onboarding/new", data=invalid).status_code == 403
     assert state_snapshot() == before
-    response = client.post("/partner-onboarding/new", data=form, follow_redirects=False)
-    assert response.status_code == 303 and "/step/1" in response.headers["location"]
+    assert client.post("/partner-onboarding/new", data=form).status_code == 200
+    assert state_snapshot() == before
+    response = client.post("/partner-onboarding/new", data={
+        **form, "partner_code": "FIRST-PARTNER", "partner_name": "Partner from the first screen",
+    }, follow_redirects=False)
+    assert response.status_code == 303 and "/step/2" in response.headers["location"]
     with SessionLocal() as db:
         wizard = db.query(PartnerOnboardingWizard).one()
-        assert wizard.current_step == 1 and wizard.status == "draft" and not wizard.partner_id
+        assert wizard.current_step == 2 and wizard.status == "draft"
+        assert db.get(Partner, wizard.partner_id).partner_type == "fn"
         assert wizard.user_id == db.query(User).filter_by(login="test-admin").one().id
         assert wizard.id in response.headers["location"]
 
@@ -192,6 +205,7 @@ def test_readonly_user_cannot_start_onboarding(client):
     form = Forms(client.get("/partner-onboarding/new").text).forms["/partner-onboarding/new"]
     set_permissions(["view"])
     before = state_snapshot()
+    assert 'href="/partner-onboarding/new"' not in client.get("/partners").text
     assert client.get("/partner-onboarding/new").status_code == 403
     assert client.post("/partner-onboarding/new", data=form).status_code == 403
     assert "/partner-onboarding/new" not in Forms(client.get("/dashboard").text).forms
@@ -201,7 +215,7 @@ def test_readonly_user_cannot_start_onboarding(client):
 def test_action_query_parameters_do_not_change_records_or_files_on_read_pages(client):
     batch_id, _ = prepare(client)
     wizard_form = Forms(client.get("/partner-onboarding/new").text).forms["/partner-onboarding/new"]
-    wizard = client.post("/partner-onboarding/new", data=wizard_form, follow_redirects=False)
+    wizard = client.post("/partner-onboarding/new", data={"csrf": wizard_form["csrf"]}, follow_redirects=False)
     wizard_page = urlsplit(wizard.headers["location"]).path
     urls = (
         "/dashboard", "/partners", "/products", "/substances", "/dosage-forms",

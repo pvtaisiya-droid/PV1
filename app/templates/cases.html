@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% block title %}{{ _('Cases') }} - {{ _('PV System') }}{% endblock %}
 
 {% block content %}
@@ -44,13 +45,7 @@
             </select>
         </div>
         <div class="col-md-2">
-            <label class="form-label">{{ _('Partner') }}</label>
-            <select class="form-select" name="partner_id">
-                <option value="">{{ _('All') }}</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+            {{ partner_picker(partners, 'cases-filter-partner', 'partner_id', _('Partner'), _('All'), filters.partner_id, remember=true) }}
         </div>
         <div class="col-md-2">
             <label class="form-label">{{ _('Product') }}</label>

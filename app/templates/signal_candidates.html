@@ -1,0 +1,26 @@
+{% extends "workflow.html" %}
+{% block extra %}
+<section class="workflow-panel">
+    <header class="workflow-panel-head"><h2>Пары «подозреваемый препарат — реакция»</h2></header>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead><tr><th scope="col">Препарат</th><th scope="col">Реакция</th><th scope="col">ИСНР</th>
+                {% if has_permission('create') %}<th scope="col">Действие</th>{% endif %}
+            </tr></thead>
+            <tbody>
+            {% for item in candidates %}
+            <tr><td>{{ item.product_name }}</td>
+                <td>{{ item.reaction_name }}{% if item.pt_code %}<small class="d-block text-secondary">MedDRA PT {{ item.pt_code }}</small>{% endif %}</td>
+                <td><details><summary>Связанные ИСНР · {{ item.cases|length }}</summary>
+                    <ul class="list-unstyled mb-0">{% for case in item.ordered_cases %}<li><a href="/cases/{{ case.id }}">{{ case.number }}</a>{% if case.serious %} · серьёзная реакция{% endif %}</li>{% endfor %}</ul>
+                </details></td>
+                {% if has_permission('create') %}
+                <td><a class="btn btn-sm btn-outline-primary" href="/signals/new?from_case={{ item.ordered_cases[0].id }}&amp;product_id={{ item.product_id or '' }}&amp;reaction={{ item.reaction_name|urlencode }}">Зарегистрировать</a></td>
+                {% endif %}
+            </tr>
+            {% else %}<tr><td colspan="{{ 4 if has_permission('create') else 3 }}" class="workflow-empty">По выбранным условиям пар для проверки нет.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

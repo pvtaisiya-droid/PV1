@@ -5,6 +5,8 @@ from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from app.routers.contract_imports import normalize_payload, validate_payload
 
 
@@ -47,7 +49,8 @@ def test_normalize_payload_preserves_canonical_partner_accounting():
     assert validate_payload(normalized) == []
 
 
-def test_confirm_import_creates_partner_and_contract(client):
+@pytest.mark.parametrize("valid_until", ["2027-12-31", None])
+def test_confirm_import_creates_partner_and_contract(client, valid_until):
     payload = {
         "schema_name": "pv_contract_import",
         "schema_version": "1.0",
@@ -67,7 +70,7 @@ def test_confirm_import_creates_partner_and_contract(client):
             "contract_type": "pharmacovigilance_agreement",
             "contract_number": source_value("967/26-TEST"),
             "contract_date": source_value("2026-07-01"),
-            "valid_until": source_value("2027-12-31"),
+            "valid_until": source_value(valid_until),
             "parent_contract": {"contract_number": source_value(None)},
         },
         "contacts": [
@@ -102,7 +105,8 @@ def test_confirm_import_creates_partner_and_contract(client):
             "accounting_comment": "Направлять счета на специальный адрес.",
             "contract_number": "967/26-TEST",
             "contract_date": "2026-07-01",
-            "valid_until": "2027-12-31",
+            "valid_until": valid_until or "",
+            "is_indefinite": "false" if valid_until else "true",
             "include_contact_0": "yes",
             "contact_last_name_0": "Исправленная",
             "contact_first_name_0": "Анна",
@@ -144,6 +148,7 @@ def test_confirm_import_creates_partner_and_contract(client):
         assert accounting.billing_email == "invoices@example.test"
         assert accounting.comment == "Направлять счета на специальный адрес."
         assert contract.contract_number == "967/26-TEST"
+        assert (contract.valid_until.isoformat() if contract.valid_until else None) == valid_until
         assert contact.last_name == "Исправленная"
         assert contact.email == "edited@example.test"
         assert billing_contact.is_billing_contact is True
@@ -340,7 +345,23 @@ def test_preview_matches_existing_cyrillic_partner_without_accounting(client):
 
 
 def test_gpt_package_contains_current_prompt_schema_references_and_example(client):
-    response = client.get("/contract-imports/gpt-package")
+    package_path = "/contract-imports/gpt-package"
+    agreements_page = client.get("/contracts?lang=ru")
+    assert agreements_page.status_code == 200
+    import_section = agreements_page.text.split('aria-labelledby="contract-import-title">', 1)[1].split('</section>', 1)[0]
+    assert 'action="http://testserver/contract-imports/preview" enctype="multipart/form-data"' in import_section
+    assert 'name="import_file" type="file" accept="application/json,.json" required' in import_section
+    assert "Импортный JSON" in import_section
+    assert f'href="http://testserver{package_path}"' in import_section
+    assert "Скачать ZIP" in import_section
+
+    import_page = client.get("/contract-imports")
+    assert import_page.status_code == 200
+    assert package_path not in import_page.text
+    assert "Скопировать промпт для GPT" not in import_page.text
+    assert "gptPromptText" not in import_page.text
+
+    response = client.get(package_path)
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"

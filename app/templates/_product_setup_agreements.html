@@ -1,0 +1,59 @@
+{% macro agreement_row(number, contract_id='', addendum_id='') %}
+<div class="product-setup-agreement" data-product-agreement-row>
+    <label>
+        {{ _('PV agreement') }}
+        <select class="form-select" name="contract_row_{{ number }}" data-product-contract data-selected="{{ contract_id }}"
+                data-prompt="{{ _('Choose an agreement') }}" data-no-parent="{{ _('Select the DRA first') }}">
+            <option value="">{{ _('Choose an agreement') }}</option>
+        </select>
+    </label>
+    <label>
+        {{ _('Addendum (DS)') }}
+        <select class="form-select" name="addendum_row_{{ number }}" data-product-addendum data-selected="{{ addendum_id }}"
+                data-prompt="{{ _('No addendum') }}" data-no-parent="{{ _('Select the agreement first') }}">
+            <option value="">{{ _('No addendum') }}</option>
+        </select>
+    </label>
+    <button class="btn btn-outline-secondary product-setup-remove" type="button" data-remove-product-agreement
+            aria-label="{{ _('Remove agreement link') }}" title="{{ _('Remove agreement link') }}">×</button>
+</div>
+{% endmacro %}
+
+<section class="surface product-setup-panel">
+    <h2>{{ _('DRA and agreements') }}</h2>
+    <fieldset class="product-setup-group">
+        <legend>{{ _('Marketing authorisation holder') }}</legend>
+        {{ partner_picker(partners, 'new-product-dra', 'mah_partner_id', _('DRA'), _('Select partner'), values.get('mah_partner_id', '')) }}
+    </fieldset>
+    <fieldset class="product-setup-group">
+        <legend>{{ _('Pharmacovigilance agreement basis') }}</legend>
+        <label class="form-check product-setup-choice">
+            <input class="form-check-input" type="checkbox" name="pv_contract_not_applicable" value="true"
+                   {% if values.get('pv_contract_not_applicable') == 'true' %}checked{% endif %}>
+            <span class="form-check-label">{{ _("Not applicable — company's own product") }}</span>
+        </label>
+        {% if has_permission('manage_reference_data') or has_permission('edit') %}
+        <fieldset data-product-agreements{% if values.get('pv_contract_not_applicable') == 'true' %} hidden disabled{% endif %}>
+            <div data-product-agreement-rows data-next-row="{{ values.get('agreements', [])|length or 1 }}">
+                {% for row in values.get('agreements', []) %}
+                    {{ agreement_row(loop.index0, row.contract_id, row.addendum_id) }}
+                {% else %}
+                    {{ agreement_row(0) }}
+                {% endfor %}
+            </div>
+            <template data-product-agreement-template>{{ agreement_row('') }}</template>
+            <template data-product-contract-catalog>
+                {% for contract in contracts if contract.contract_type == 'pharmacovigilance_agreement' %}
+                <option value="{{ contract.id }}" data-owner="{{ contract.partner_id }}">{{ contract.contract_number }} · {{ contract.contract_date.strftime('%d.%m.%Y') }}</option>
+                {% endfor %}
+            </template>
+            <template data-product-addendum-catalog>
+                {% for contract in contracts if contract.contract_type == 'additional_agreement' %}
+                <option value="{{ contract.id }}" data-owner="{{ contract.parent_contract_id }}">{{ contract.contract_number }} · {{ contract.contract_date.strftime('%d.%m.%Y') }}</option>
+                {% endfor %}
+            </template>
+            <button class="btn product-setup-action" type="button" data-add-product-agreement><span aria-hidden="true">+</span> {{ _('Add agreement / addendum') }}</button>
+        </fieldset>
+        {% endif %}
+    </fieldset>
+</section>

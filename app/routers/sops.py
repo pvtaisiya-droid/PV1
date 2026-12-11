@@ -12,9 +12,12 @@ from app.concurrency import require_version
 from app.database import get_db
 from app.pagination import paginate_items
 from app.routers.placeholders import store_document_file
+from app.routers.sop_workspace import OWNERS, active_version
 from app.statuses import status_codes
 from app.templating import templates
 from app.ui_helpers import active_filters, contains_search, in_date_range, redirect_with_message, unique_values
+from app.workflow_models import SOPForm, SOPScope
+from app.workspace_ui import rows
 
 
 router = APIRouter()
@@ -59,12 +62,22 @@ def sops_page(
     document_type: str | None = None,
     process_area: str | None = None,
     owner: str | None = None,
+    ownership: str = "",
+    company_id: str = "",
+    version_state: str = "",
     next_review_to: date | None = None,
     page: int = 1,
     per_page: int | None = None,
     db: Session = Depends(get_db),
 ):
     all_sops = crud.list_sops(db)
+    scopes = {row.sop_id: row for row in rows(db, SOPScope)}
+    current = {sop.id: active_version(sop, sop.versions) for sop in all_sops}
+    forms = {}
+    version_sops = {version.id: sop.id for sop in all_sops for version in sop.versions if not version.is_deleted}
+    for item in rows(db, SOPForm):
+        if sop_id := version_sops.get(item.sop_version_id):
+            forms[sop_id] = forms.get(sop_id, 0) + 1
     sops = [
         sop
         for sop in all_sops
@@ -73,6 +86,13 @@ def sops_page(
         and (not document_type or sop.document_type == document_type)
         and (not process_area or sop.process_area == process_area)
         and (not owner or sop.owner == owner)
+        and (not ownership or (scopes[sop.id].ownership if sop.id in scopes else "unknown") == ownership)
+        and (not company_id or sop.id in scopes and scopes[sop.id].partner_id == company_id)
+        and (version_state != "current" or current[sop.id] is not None)
+        and (version_state != "approved" or any(not ver.is_deleted and ver.status in {"Effective", "Requires Review", "Archived"} for ver in sop.versions))
+        and (version_state != "archived" or any(not ver.is_deleted and (ver.status == "Archived" or
+             ver.status in {"Effective", "Requires Review"} and ver is not current[sop.id] and ver.effective_date
+             and ver.effective_date <= date.today()) for ver in sop.versions))
         and in_date_range(sop.next_review_date, None, next_review_to)
     ]
     filters = {
@@ -81,6 +101,9 @@ def sops_page(
         "document_type": document_type or "",
         "process_area": process_area or "",
         "owner": owner or "",
+        "ownership": ownership,
+        "company_id": company_id,
+        "version_state": version_state,
         "next_review_to": next_review_to or "",
         "active": active_filters(
             search=search,
@@ -88,6 +111,9 @@ def sops_page(
             document_type=document_type,
             process_area=process_area,
             owner=owner,
+            ownership=ownership,
+            company_id=company_id,
+            version_state=version_state,
             next_review_to=next_review_to,
         ),
     }
@@ -99,6 +125,12 @@ def sops_page(
             "request": request,
             "active_page": "sops",
             "sops": page_sops,
+            "ownership_options": (*OWNERS, ("unknown", "Не указана")),
+            "ownership_labels": dict(OWNERS),
+            "companies": crud.list_partners(db),
+            "scopes": scopes,
+            "current_versions": current,
+            "form_counts": forms,
             "document_type_options": SOP_DOCUMENT_TYPES,
             "status_options": SOP_STATUSES,
             "process_area_options": SOP_PROCESS_AREAS,
@@ -274,6 +306,7 @@ def sop_detail_page(sop_id: str, request: Request, db: Session = Depends(get_db)
         if document.related_object_type == "SOP" and document.related_object_id == sop.id
     ]
     sop_versions = crud.list_sop_versions(db, sop.id)
+    current_version = active_version(sop, sop_versions)
     sop_version_ids = {version.id for version in sop_versions}
     audit_entries = [
         entry
@@ -290,6 +323,7 @@ def sop_detail_page(sop_id: str, request: Request, db: Session = Depends(get_db)
             "sop": sop,
             "documents": documents,
             "sop_versions": sop_versions,
+            "current_approved": current_version,
             "audit_entries": audit_entries,
             "document_type_options": SOP_DOCUMENT_TYPES,
             "status_options": SOP_STATUSES,

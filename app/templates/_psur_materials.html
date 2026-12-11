@@ -1,0 +1,29 @@
+    <section class="surface" id="materials">
+        <h2 class="h5">Рабочие материалы</h2>
+        <div class="table-responsive psur-table">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th scope="col">Документ</th><th scope="col">Назначение</th></tr></thead>
+                <tbody>
+                    {% for document in materials if not (document.version_number and document.document_type == 'Draft') %}
+                    <tr><td>
+                        {% if document.file_path %}<a href="{{ base }}/materials/{{ document.id }}">{{ document.file_name }}</a>
+                        {% else %}{{ document.file_name }}{% endif %}
+                        <small class="d-block text-secondary">{{ day(document.uploaded_at or document.created_at) }}</small>
+                    </td><td>
+                        {{ {'Working Material': 'Рабочие материалы', 'Partner Request': 'Документ запроса'}.get(document.document_type, _(document.document_type)) }}
+                        {% if document.comment %}<small class="d-block text-secondary">{{ document.comment }}</small>{% endif %}
+                    </td></tr>
+                    {% else %}<tr><td colspan="2" class="text-secondary">Материалы пока не прикреплены.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if not readonly and has_permission('upload') %}
+        <form class="psur-filters mt-3" action="{{ base }}/materials" method="post" enctype="multipart/form-data">
+            <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+            <input type="hidden" name="expected_version" value="{{ report.plan.version }}">
+            <label>Прикрепить материалы <input type="file" name="files" class="form-control form-control-sm" multiple required></label>
+            <label>Примечание <input name="note" class="form-control form-control-sm" maxlength="1000"></label>
+            <button type="submit" class="btn btn-primary btn-sm">Прикрепить файлы</button>
+        </form>
+        {% endif %}
+    </section>

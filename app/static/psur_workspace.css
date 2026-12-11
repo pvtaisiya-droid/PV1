@@ -1,0 +1,106 @@
+.psur-workspace {
+    --psur-line: var(--bs-border-color, #dce3ed);
+    --psur-muted: var(--bs-secondary-color, #576a82);
+    --psur-soft: var(--bs-tertiary-bg, #edf2f8);
+}
+
+.psur-workspace .psur-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .65rem;
+}
+.psur-workspace .psur-filters label {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+.psur-workspace .psur-filters label {
+    max-width: 30rem;
+    color: var(--psur-muted);
+    font-size: .875rem;
+}
+.psur-workspace .psur-filters :is(input, select) { margin-top: .2rem; }
+.psur-workspace [data-psur-holder-filter] > label { flex-basis: 10rem; }
+.psur-workspace .psur-holder-archive { flex-basis: 100%; }
+
+.psur-table {
+    border: 1px solid var(--psur-line);
+    border-radius: .5rem;
+}
+.psur-table thead th {
+    background: var(--psur-soft);
+    font-size: .8rem;
+}
+.psur-history small {
+    color: var(--psur-muted);
+    display: block;
+}
+.psur-stage {
+    display: inline-block;
+    background: var(--psur-soft);
+    border-radius: .3rem;
+    padding: .2rem .45rem;
+    font-size: .8rem;
+    line-height: 1.35;
+}
+.psur-stage[data-stage="drafting"] { color: #734806; background: #fff2d0; }
+.psur-stage[data-stage="submitted"] { color: #194ea4; background: #e9f0ff; }
+.psur-stage[data-stage="accepted"] { color: #246747; background: #e8f4ed; }
+.psur-stage[data-stage="rejected"] { color: #9a2937; background: #fcebef; }
+.psur-workspace .psur-table th { font-weight: 600; }
+.psur-workspace .psur-table :is(td, th) { padding: .55rem .7rem; }
+.psur-plan-row { position: relative; }
+.psur-plan-row :is(.psur-filing-link, .psur-previous-report-link) { position: relative; z-index: 2; }
+.psur-previous-report-link + .psur-previous-report-link { margin-top: .35rem; }
+.psur-plan-row:hover td, .psur-plan-row:focus-within td,
+.psur-plan-row td:nth-child(2) { min-width: 11rem; }
+.psur-plan-row td:nth-child(2) > div + div { margin-top: .3rem; }
+.psur-inn-toggle { text-decoration: none; }
+.psur-inn-toggle:hover, .psur-inn-toggle:focus-visible { text-decoration: underline; }
+.psur-inn-toggle span {
+    display: inline-block;
+    margin-inline-start: .2rem;
+    width: .5rem;
+    height: .5rem;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: translateY(-.15rem) rotate(45deg);
+}
+.psur-inn-toggle[aria-expanded="true"] span { transform: rotate(225deg); }
+.psur-periods-row > td { background: var(--psur-soft); }
+.psur-period-table { border: 1px solid var(--psur-line); border-radius: .35rem; }
+.psur-period-table :is(td, th):first-child { min-width: 11rem; }
+.psur-period-table :is(td, th):nth-child(2) { min-width: 12rem; }
+.psur-card-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: .8rem; }
+.psur-card-tabs { flex-wrap: wrap; row-gap: .35rem; }
+.psur-card-tabs .nav-link { font-weight: 500; }
+.psur-prep-tabs { display: flex; flex-wrap: wrap; gap: .45rem; }
+.psur-prep-tabs a {
+    border: 1px solid var(--psur-line);
+    border-radius: .35rem;
+    padding: .3rem .7rem;
+    text-decoration: none;
+}
+.psur-prep-tabs a[aria-current="page"] { font-weight: 600; background: var(--psur-soft); }
+.psur-prep-tabs a:hover { text-decoration: underline; }
+.psur-section-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.psur-history-table { min-width: 31rem; }
+.psur-history-table :is(td, th):not(:first-child) { white-space: nowrap; }
+.psur-filing-dates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .6rem 2rem;
+    margin-bottom: 0;
+}
+.psur-filing-dates dt { font-size: .875rem; color: var(--psur-muted); font-weight: 500; }
+.psur-filing-dates dd { margin-bottom: 0; }
+.psur-filing-dates + .psur-table { margin-top: .75rem; }
+.psur-history { list-style: none; padding: 0; }
+.psur-history li, .psur-version, .psur-plan-entry {
+    padding: .7rem 0;
+    border-top: 1px solid var(--psur-line);
+}
+.psur-workspace [hidden] { display: none !important; }
+.psur-workspace summary { cursor: pointer; width: fit-content; color: var(--bs-link-color, #2459ac); }
+.psur-workspace :is(details, section)[id] { scroll-margin-top: 1rem; }

@@ -1,0 +1,28 @@
+<details class="surface mb-3" id="psur-delete"{% if request.query_params.get('delete') == '1' %} open{% endif %}>
+    <summary class="text-danger fw-semibold">Удалить ПООБ</summary>
+    {% if request.query_params.get('delete') == '1' and validation %}
+    <div class="alert alert-warning py-2 mt-3 mb-0" role="alert">{{ validation }}</div>
+    {% endif %}
+    <form class="row g-3 mt-1" method="post" action="/psur/{{ plan.id }}/delete" data-confirmed="true">
+        <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+        <input type="hidden" name="expected_version" value="{{ plan.version }}">
+        <p class="col-12 mb-0">ПООБ будет скрыт из плана. Причина сохранится в журнале аудита.</p>
+        <div class="col-md-5">
+            <label class="form-label" for="psur-delete-reason">Причина удаления</label>
+            <select class="form-select" id="psur-delete-reason" name="delete_reason" required>
+                <option value="">Выберите причину</option>
+                {% for reason in delete_reasons %}
+                <option value="{{ reason }}">{{ reason }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-7">
+            <label class="form-label" for="psur-delete-explanation">Пояснение</label>
+            <input class="form-control" id="psur-delete-explanation" name="delete_explanation" maxlength="1000" aria-describedby="psur-delete-explanation-help">
+            <div class="form-text" data-help-hint id="psur-delete-explanation-help">Обязательно для причины «Другое».</div>
+        </div>
+        <div class="col-12">
+            <button class="btn btn-danger btn-sm" type="submit">Подтвердить удаление</button>
+        </div>
+    </form>
+</details>

@@ -1,0 +1,44 @@
+{% macro dra_label(partner, show_code=false) -%}
+    {{ partner.partner_name }}{% if show_code %} · {{ partner.partner_code }}{% endif %}{% if partner.partner_type == 'archive' %} · {{ _('archive') }}{% endif %}
+{%- endmacro %}
+
+{% macro dra_option(partner, selected=false, show_code=false, versioned=false, related=false, reconciliation=false) -%}
+    <option value="{{ partner.id }}"{% if selected %} selected{% endif %}{% if partner.partner_type == 'archive' %} data-dra-archived{% endif %}{% if show_code %} data-holder-search="{{ partner.partner_name }} {{ partner.partner_code }}"{% endif %}{% if versioned or related %} data-version="{{ partner.version }}"{% endif %}{% if related %} data-type="Partner"{% endif %}{% if reconciliation %} data-frequency="{{ partner.reconciliation_frequency }}"{% endif %}>{% if related %}Partner: {% endif %}{{ dra_label(partner, show_code) }}{% if reconciliation %} · {{ 'ежемесячно' if partner.reconciliation_frequency == 'monthly' else 'ежеквартально' }}{% endif %}</option>
+{%- endmacro %}
+
+{% macro dra_select(partners, id, name, placeholder, selected_id='', compact=false, required=false, include_archived=false, show_code=false, label='', attrs={}, reconciliation=false) %}
+{% set versioned = 'data-version-field' in attrs %}
+<select class="form-select{% if compact %} form-select-sm{% endif %}" id="{{ id }}" name="{{ name }}"{% if label %} aria-label="{{ label }}"{% endif %} data-dra-select{% if required %} required{% endif %}{% for key, value in attrs.items() %} {{ key }}="{{ value }}"{% endfor %}>
+    {% if placeholder %}<option value=""{% if required %} disabled{% endif %}{% if not selected_id %} selected{% endif %}>{{ placeholder }}</option>{% endif %}
+    {% for partner in partners if partner.partner_type != 'archive' or include_archived %}
+    {{ dra_option(partner, partner.id == selected_id, show_code, versioned, reconciliation=reconciliation) }}
+    {% endfor %}
+</select>
+<template data-dra-options>
+    {% for partner in partners if partner.partner_type == 'archive' and not include_archived %}
+    {{ dra_option(partner, false, show_code, versioned, reconciliation=reconciliation) }}
+    {% endfor %}
+</template>
+{% endmacro %}
+
+{% macro dra_archive_toggle(controls, name='', checked=false, disabled=false) %}
+<label class="form-check d-flex align-items-center gap-1 small mb-0">
+    <input type="checkbox" class="form-check-input mt-0" data-dra-archive-toggle aria-controls="{{ controls }}"{% if name %} name="{{ name }}"{% endif %} value="true"{% if checked %} checked{% endif %}{% if disabled %} disabled{% endif %}>
+    {{ _('Include archived') }}
+</label>
+{% endmacro %}
+
+{% macro partner_picker(partners, id, name, caption, placeholder, selected_id='', compact=false, required=false, remember=false, show_code=false, attrs={}, reconciliation=false, archive_menu=false) %}
+{% set include_archived = (remember and request.query_params.get('include_archived')|lower in ('true', '1', 'yes', 'on')) or
+    (selected_id and partners|selectattr('id', 'equalto', selected_id)|selectattr('partner_type', 'equalto', 'archive')|list) %}
+<div data-dra-picker>
+    <label class="form-label" for="{{ id }}">{{ caption }}</label>
+    {{ dra_select(partners, id, name, placeholder, selected_id, compact=compact, required=required,
+                  include_archived=include_archived, show_code=show_code, attrs=attrs, reconciliation=reconciliation) }}
+    {% if archive_menu %}<details class="psmf-tools psmf-archive-filter">
+        <summary class="btn btn-outline-secondary btn-sm psmf-icon-button" aria-label="{{ _('Include archived') }}" title="{{ _('Include archived') }}"><i data-lucide="archive"></i></summary>
+        <div class="psmf-popover">{% endif %}
+    {{ dra_archive_toggle(id, name='include_archived' if remember else '', checked=include_archived, disabled='disabled' in attrs) }}
+    {% if archive_menu %}</div></details>{% endif %}
+</div>
+{% endmacro %}

@@ -104,6 +104,29 @@ def legacy_database_template(tmp_path_factory):
     return path
 
 
+def test_partner_status_migration_preserves_partner_and_records_old_status(tmp_path):
+    path = tmp_path / "partner-status.db"
+    before = migrate_test_database(path, "20261130_0049")
+    assert before.returncode == 0, before.stderr
+    with sqlite3.connect(path) as connection:
+        connection.execute("""
+            INSERT INTO tblPartners (id, partner_code, partner_name, partner_type,
+                reconciliation_frequency, is_active, is_deleted, version, created_at, updated_at)
+            VALUES ('legacy-partner', 'LEGACY', 'Legacy partner', 'registration_in_progress',
+                'not_conducted', 1, 0, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """)
+    result = migrate_test_database(path)
+    assert result.returncode == 0, result.stderr
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("""
+            SELECT partner_type, version FROM tblPartners WHERE id='legacy-partner'
+        """).fetchone() == ("fn", 4)
+        assert connection.execute("""
+            SELECT old_value, new_value FROM tblAuditTrail
+            WHERE entity_id='legacy-partner' AND field_name='partner_type'
+        """).fetchall() == [("registration_in_progress", "fn")]
+
+
 def test_baseline_is_historical_not_current_models(tmp_path):
     path = tmp_path / "baseline.db"
     result = migrate_test_database(path, "20260616_0001")
@@ -394,6 +417,10 @@ def test_alembic_upgrades_empty_database_to_head(tmp_path):
             row[1]
             for row in connection.execute('PRAGMA table_info("tblContractContacts")')
         }
+        contract_columns = {
+            row[1]: row
+            for row in connection.execute('PRAGMA table_info("tblContracts")')
+        }
         safety_report_columns = {
             row[1]
             for row in connection.execute('PRAGMA table_info("tblSafetyReports")')
@@ -453,7 +480,9 @@ def test_alembic_upgrades_empty_database_to_head(tmp_path):
             row[1] for row in connection.execute('PRAGMA table_info("psmf_build_documents")')
         }
 
-    assert revision == ("20261117_0037",)
+    assert revision == ("20261205_0061",)
+    assert {"content_kind", "additional_content_kinds", "subject", "financial_terms", "is_financial_revision"} <= contract_columns.keys()
+    assert contract_columns["valid_until"][3] == 0
     assert "is_pv_contact" in contact_columns
     assert "is_billing_contact" in contact_columns
     assert "message_direction" in safety_report_columns
@@ -683,7 +712,7 @@ def test_lallemand_numbers_move_to_additional_identifiers(tmp_path):
             '''
         ).fetchone()[0]
 
-    assert revision == ("20261117_0037",)
+    assert revision == ("20261205_0061",)
     assert cases == [
         ("case-a", "2023-015", 2023, 15),
         ("case-b", "2022-025", 2022, 25),

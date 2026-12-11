@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_dra_select.html" import dra_select, dra_archive_toggle, dra_label with context %}
+{% from "_psur_periods.html" import subject_periods %}
+{% block title %}ПООБ — {{ _('PV System') }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/psur_workspace.css?v=3">
+<section class="psur-workspace">
+    <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h1 class="h3 mb-0">ПООБ</h1>
+    </header>
+    <nav class="nav nav-tabs mb-3" aria-label="Раздел ПООБ">
+        <a class="nav-link active" href="/psur{% if filters.holder %}?holder={{ filters.holder|urlencode }}{% endif %}" aria-current="page">План ПООБ</a>
+    </nav>
+    {% include "_psur_messages.html" %}
+    <section class="surface">
+        {% set show_archive = filters.include_archived or (holders|selectattr('id', 'equalto', filters.holder)|selectattr('partner_type', 'equalto', 'archive')|list) %}
+        <form class="psur-filters mb-3" method="get" action="/psur" data-psur-holder-filter data-dra-picker>
+            <label>Поиск держателя РУ <input type="search" class="form-control form-control-sm" name="holder_search" value="{{ filters.holder_search }}" data-psur-holder-search placeholder="Название или код"></label>
+            <label for="psur-filter-holder">Держатель РУ
+                {{ dra_select(holders, 'psur-filter-holder', 'holder', 'Все держатели', filters.holder, compact=true, include_archived=show_archive, show_code=true) }}
+            </label>
+            <label>МНН
+                <select class="form-select form-select-sm" name="substance">
+                    <option value="">Все МНН</option>
+                    {% for id, name in substances %}<option value="{{ id }}"{% if filters.substance == id %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                </select>
+            </label>
+            <label>Поиск <input type="search" class="form-control form-control-sm" name="search" value="{{ filters.search }}" placeholder="МНН или препарат"></label>
+            <label>Состояние по МНН
+                <select class="form-select form-select-sm" name="status">
+                    <option value="">Все состояния</option>
+                    {% for id, name in [('overdue', 'Просрочена подача'), ('waiting', 'Ожидается решение РО'), ('unplanned', 'Следующий период не запланирован')] %}
+                    <option value="{{ id }}"{% if filters.status == id %} selected{% endif %}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <button class="btn btn-outline-primary btn-sm" type="submit">Показать</button>
+            {% if filters.holder or filters.holder_search or filters.include_archived or filters.substance or filters.search or filters.status %}<a class="btn btn-outline-secondary btn-sm" href="/psur">Сбросить</a>{% endif %}
+            <div class="psur-holder-archive">
+                {{ dra_archive_toggle('psur-filter-holder', name='include_archived', checked=show_archive) }}
+            </div>
+        </form>
+        <div class="d-flex flex-wrap gap-2 mb-4">
+            {% if has_permission('create') %}
+                <a class="btn btn-primary btn-sm" href="/psur/plans/new?origin=plans{% if filters.holder %}&amp;holder={{ filters.holder|urlencode }}{% endif %}{% if filters.substance %}&amp;substance={{ filters.substance|urlencode }}{% endif %}">{{ 'Добавить в план' if filters.holder and has_plan else 'Составить план' }}</a>
+            {% endif %}
+            {% if has_permission('upload') and (has_permission('create') or has_permission('edit')) %}
+                <a class="btn btn-outline-primary btn-sm" href="/psur?ready=true{% if filters.holder %}&amp;holder={{ filters.holder|urlencode }}{% endif %}{% if filters.substance %}&amp;substance={{ filters.substance|urlencode }}{% endif %}">Загрузить готовый ПООБ</a>
+            {% endif %}
+            {% if has_permission('export') %}
+                {% if has_results %}<a class="btn btn-outline-secondary btn-sm" href="/psur/export.xlsx?{{ export_query }}">Выгрузить историю Excel</a>
+                {% else %}<button class="btn btn-outline-secondary btn-sm" type="button" disabled>Выгрузить историю</button>{% endif %}
+            {% endif %}
+        </div>
+        {% for (name, code, holder_id), group in groups %}
+        <section class="mb-4" aria-label="{{ name }}">
+            <h3 class="h6">{{ dra_label(group[0].holder) if holder_id else name }} {% if code %}<span class="text-secondary fw-normal ms-2">Код партнёра {{ code }}</span>{% endif %}</h3>
+            <div class="table-responsive psur-table">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th scope="col">МНН и препараты</th><th scope="col">Ближайшая подача</th><th scope="col">МДР и отсечение</th><th scope="col">Подача в РО</th><th scope="col">Состояние по МНН</th></tr></thead>
+                    <tbody>
+                    {% for subject in group %}
+                        {% set report = subject.nearest.report if subject.nearest else none %}
+                        <tr class="psur-plan-row" data-psur-subject>
+                            <td>
+                                <button class="btn btn-link p-0 text-start fw-semibold psur-inn-toggle" type="button" aria-expanded="{{ 'true' if expand else 'false' }}" aria-controls="{{ subject.anchor }}" data-psur-periods>{{ subject.inn }} <span aria-hidden="true"></span></button>
+                                {% if subject.products %}<small class="d-block text-secondary">{{ subject.products|join(' / ') }}</small>{% endif %}
+                            </td>
+                            <td>
+                                {% if report %}
+                                <a href="/psur/reports/{{ report.number }}#report-details">{{ report_label(report) }}</a>
+                                <small class="d-block text-secondary text-nowrap">{{ period(report) }}</small>
+                                {% else %}<span class="text-secondary">Следующий период не запланирован</span>{% endif %}
+                            </td>
+                            <td class="text-nowrap">
+                                {% if report %}
+                                <div><small class="text-secondary">МДР</small> {{ day(report.international_birth_date) }}</div>
+                                <div><small class="text-secondary">Отсечение</small> {{ day(report.plan.data_lock_point) }}</div>
+                                {% else %}—{% endif %}
+                            </td>
+                            <td class="text-nowrap">
+                                {% if report %}
+                                <div><small class="text-secondary">План</small> {{ day(subject.next_due) }}</div>
+                                <span class="psur-stage" data-stage="{{ report.status }}">{{ stage(report.status) }}</span>
+                                {% else %}—{% endif %}
+                            </td>
+                            <td class="text-nowrap">
+                                <div>Открыто · {{ subject.active|length + subject.waiting }}</div>
+                                {% if subject.overdue %}<div class="text-danger">Просрочено · {{ subject.overdue }}</div>{% endif %}
+                                {% if subject.waiting %}<div>Ожидают решения РО · {{ subject.waiting }}</div>{% endif %}
+                            </td>
+                        </tr>
+                        <tr id="{{ subject.anchor }}" class="psur-periods-row"{% if not expand %} hidden{% endif %}>
+                            <td colspan="5">
+                                {{ subject_periods(subject, today, day, period, stage, report_label) }}
+                                {% if holder_id and has_permission('create') %}
+                                <a class="btn btn-outline-primary btn-sm mt-3" href="/psur/plans/new?origin=add&amp;holder={{ holder_id|urlencode }}&amp;substance={{ subject.substance_id|urlencode }}">Добавить период по графику</a>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% else %}
+        <p class="text-secondary mb-0">По выбранным условиям записей плана нет.</p>
+        {% endfor %}
+    </section>
+</section>
+<script src="/static/psur_workspace.js?v=3" defer></script>
+{% endblock %}

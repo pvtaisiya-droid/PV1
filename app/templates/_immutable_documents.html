@@ -51,7 +51,7 @@
             <tbody>
             {% for document in documents %}
             <tr>
-                <td class="fw-medium">{{ document.document_title or document.file_name }}</td>
+                <td class="fw-medium">{{ _(document.document_title or document.file_name) }}</td>
                 <td>{{ _(document.document_type or document.attachment_type or 'other') }}</td>
                 <td>{{ document.psmf_annex_code or '—' }}</td>
                 <td>{{ document.document_version or document.version }}</td>
@@ -65,7 +65,7 @@
                 <td>{{ document.inclusion_order }}</td>
                 <td>
                     <div class="d-flex flex-wrap gap-1">
-                        <a class="btn btn-outline-secondary btn-sm" href="/documents/{{ document.id }}/view" target="_blank">Просмотреть</a>
+                        {% if document.storage_path or document.file_url %}<a class="btn btn-outline-secondary btn-sm" href="/documents/{{ document.id }}/view" target="_blank">Просмотреть</a>{% endif %}
                         {% if document.storage_path %}<a class="btn btn-outline-secondary btn-sm" href="/documents/{{ document.id }}/download">Скачать</a>{% endif %}
                         {% if not read_only and (has_permission('upload') or has_permission('manage_document_versions')) %}<button class="btn btn-outline-primary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#new-version-{{ document.id }}">Добавить новую версию</button>{% endif %}
                         {% if not read_only and (has_permission('edit') or has_permission('manage_document_versions')) %}

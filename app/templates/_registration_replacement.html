@@ -1,0 +1,54 @@
+{% macro trade_names(product) -%}
+    {{ ([product.product_name, product.product_name_normalized, product.product_name_en]
+        + ((product.foreign_trade_names or [])|map(attribute='name')|list))|select|list|tojson }}
+{%- endmacro %}
+
+{% macro replacement_picker(options, selected, current_id='') -%}
+{% set ru = request.state.lang == 'ru' %}
+<div data-registration-replacement data-trade-names='{{ trade_names(product) }}'
+     data-partner-ids='{{ registration_partner_ids(product, current_id or none)|sort|tojson }}'>
+    <input type="hidden" name="replacement_field" value="true">
+    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+    <label class="form-check">
+        <input class="form-check-input" type="checkbox" name="replaces" value="true"{% if selected %} checked{% endif %}>
+        <span>{{ 'Заменяет предыдущее' if ru else 'Replaces a previous certificate' }}</span>
+    </label>
+    <div data-previous-registration{% if not selected %} hidden{% endif %}>
+        <label class="d-block mb-2">
+            <span>{{ 'Поиск предыдущего РУ' if ru else 'Find the previous certificate' }}</span>
+            <input class="form-control form-control-sm" type="search" data-registration-search
+                   placeholder="{{ 'Номер РУ или торговое наименование' if ru else 'Certificate number or trade name' }}"{% if not selected %} disabled{% endif %}>
+        </label>
+        <label class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" data-all-registration-partners{% if not selected %} disabled{% endif %}>
+            <span>{{ 'Искать по всем партнёрам' if ru else 'Search across all partners' }}</span>
+        </label>
+        <label class="d-block">
+            <span>{{ 'Предыдущее РУ' if ru else 'Previous certificate' }}</span>
+            <select class="form-select form-select-sm" name="replaces_registration_id"{% if selected %} required{% else %} disabled{% endif %}>
+                <option value="">{{ 'Выберите РУ' if ru else 'Select a certificate' }}</option>
+                {% for option in options if option.id != current_id %}
+                <option value="{{ option.id }}" data-trade-names='{{ trade_names(option.product) }}'
+                        data-partner-ids='{{ registration_partner_ids(option.product, option.id)|sort|tojson }}'{% if option.id == selected %} selected{% endif %}>
+                    {{ option.registration_number }} · {{ option.product.product_name }}{% if option.dosage_form or option.product.dosage_form %} · {{ option.dosage_form or option.product.dosage_form }}{% endif %}
+                    {% if option.product.mah_partner %} · {{ option.product.mah_partner.partner_name }}{% endif %}
+                </option>
+                {% endfor %}
+            </select>
+        </label>
+        <div class="form-text" data-registration-suggestions>{{ 'РУ того же партнёра' if ru else 'Certificates for the same partner' }}</div>
+        <div class="form-text" data-registration-no-results role="status" hidden>
+            {{ 'Подходящих РУ нет.' if ru else 'No matching certificates.' }}
+        </div>
+    </div>
+</div>
+{%- endmacro %}
+
+{% macro replacement_reference(certificate) -%}
+{% if certificate.replaces_registration %}
+    {% set previous = certificate.replaces_registration %}
+    <div class="small">{{ 'Заменяет РУ' if request.state.lang == 'ru' else 'Replaces certificate' }}
+        <a href="/products/{{ previous.product_id }}#registration-{{ previous.id }}">{{ previous.registration_number }}</a>
+    </div>
+{% endif %}
+{%- endmacro %}
