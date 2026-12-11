@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% block title %}{{ _('Submissions') }} - {{ _('PV System') }}{% endblock %}
 
 {% block content %}
@@ -34,7 +35,7 @@
             <select class="form-select" id="submissionPsurId" name="pbrer_id" disabled>
                 <option value="">Выберите отчёт</option>
                 {% for plan in psur_plans %}
-                <option value="{{ plan.id }}" data-version="{{ plan.version }}">{{ plan.product.product_name if plan.product else (plan.active_substance.inn_name or plan.active_substance.substance_name) }} · {{ plan.reporting_period_start }}–{{ plan.reporting_period_end }}</option>
+                <option value="{{ plan.id }}" data-version="{{ plan.version }}"{% if psur_reports is defined and psur_reports.get(plan.id) %} data-psur-url="/psur/reports/{{ psur_reports[plan.id].number }}?tab=filings"{% endif %}>{{ plan.product.product_name if plan.product else (plan.active_substance.inn_name or plan.active_substance.substance_name) }} · {{ plan.reporting_period_start }}–{{ plan.reporting_period_end }}</option>
                 {% endfor %}
             </select>
         </div>
@@ -47,13 +48,7 @@
             </select>
         </div>
         <div class="col-md-3">
-            <label class="form-label" for="submissionRecipientPartner">{{ _('Recipient partner') }}</label>
-            <select class="form-select" id="submissionRecipientPartner" name="recipient_partner_id">
-                <option value="">{{ _('None') }}</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}">{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+            {{ partner_picker(partners, 'submissionRecipientPartner', 'recipient_partner_id', _('Recipient partner'), _('None')) }}
         </div>
         <div class="col-md-3"><label class="form-label">№ отчёта Росздравнадзора / в АИС</label><input class="form-control" name="submission_number" placeholder="Например, 3840835"></div>
         <div class="col-md-2"><label class="form-label">{{ _('Type') }}</label><input class="form-control" name="submission_type" value="icsr"></div>
@@ -71,7 +66,8 @@
         <div class="col-md-3"><label class="form-label">Дата и время квитанции</label><input class="form-control" type="datetime-local" name="acknowledged_at"></div>
         <div class="col-md-3"><label class="form-label">№ квитанции / уведомления</label><input class="form-control" name="acknowledgement_code" placeholder="Например, 418026"></div>
         <div class="col-12">
-            <button class="btn btn-primary icon-button" type="submit"><i data-lucide="send"></i><span>{{ _('Create') }}</span></button>
+            <button class="btn btn-primary icon-button" id="createSubmission" type="submit"><i data-lucide="send"></i><span>{{ _('Create') }}</span></button>
+            <a class="btn btn-primary d-none" id="openPsurSubmission" href="/psur">Перейти к регистрации подачи ПООБ</a>
         </div>
     </form>
 </section>
@@ -83,25 +79,28 @@
             <thead><tr><th>{{ _('No.') }}</th><th>{{ _('Object') }}</th><th>Карточка</th><th>{{ _('Recipient') }}</th><th>{{ _('Status') }}</th><th>{{ _('Due') }}</th><th>{{ _('Submitted') }}</th><th>Квитанция</th></tr></thead>
             <tbody>
             {% for submission in submissions %}
+            {% set filing = submission.psur_filing %}
             <tr>
-                <td class="fw-medium">{{ submission.submission_number }}</td>
+                <td class="fw-medium">{{ filing.ais_number or "?" if filing else submission.submission_number }}</td>
                 <td>{{ _(submission.submission_object_type) }}</td>
                 <td>
                     {% if submission.case %}
                     {{ submission.case.case_number }}
                     {% elif submission.pbrer_id and psur_by_id.get(submission.pbrer_id) %}
                     {% set plan = psur_by_id.get(submission.pbrer_id) %}
-                    {{ plan.product.product_name if plan.product else (plan.active_substance.inn_name or plan.active_substance.substance_name) }}<br>
+                    {% if filing %}<a href="/psur/reports/{{ filing.report_number }}?tab=filings{% if filing.filing_date %}#filing-{{ submission.id }}{% endif %}">{% endif %}
+                    {{ plan.product.product_name if plan.product else (plan.active_substance.inn_name or plan.active_substance.substance_name) }}
+                    {% if filing %}</a> · {{ 'версия ' ~ filing.version.number if filing.version else 'Версия не установлена' }}{% endif %}<br>
                     <span class="text-secondary small">{{ plan.reporting_period_start }}–{{ plan.reporting_period_end }}</span>
                     {% endif %}
                 </td>
                 <td>{{ submission.recipient_partner.partner_name if submission.recipient_partner else submission.recipient_type }}</td>
-                <td><span class="status-pill">{{ _(submission.submission_status) }}</span></td>
+                <td><span class="status-pill">{{ psur_delivery_states.get(submission.submission_status, _(submission.submission_status)) if filing else _(submission.submission_status) }}</span></td>
                 <td>{{ submission.due_date or "" }}</td>
-                <td>{{ submission.submitted_at or "" }}</td>
-                <td>{{ submission.acknowledgement_code or "" }}{% if submission.acknowledged_at %}<br><span class="text-secondary small">{{ submission.acknowledged_at }}</span>{% endif %}</td>
+                <td>{{ (filing.filing_date or "") if filing else (submission.submitted_at or "") }}</td>
+                <td>{{ submission.acknowledgement_code or "" }}{% if filing and filing.confirmed %}<br><a href="/psur/reports/{{ filing.report_number }}/filings/{{ submission.id }}/files/{{ filing.receipt_id }}">{{ filing.receipt.file_name }}</a>{% endif %}{% if submission.acknowledged_at %}<br><span class="text-secondary small">{{ submission.acknowledged_at }}</span>{% endif %}</td>
             </tr>
-            {% if has_permission('edit') %}
+            {% if has_permission('edit') and (submission.psur_filing is not defined or not submission.pbrer_id) %}
             <tr class="table-light">
                 <td colspan="8" class="py-2">
                     <form class="row g-2 align-items-end" method="post" action="/submissions/{{ submission.id }}/status">
@@ -132,6 +131,8 @@
     const psurField = document.getElementById('submissionPsurField');
     const psurSelect = document.getElementById('submissionPsurId');
     const objectVersion = document.getElementById('submissionObjectVersion');
+    const create = document.getElementById('createSubmission');
+    const openPsur = document.getElementById('openPsurSubmission');
     if (!objectType) return;
     const syncObjectFields = () => {
         const isPsur = objectType.value === 'pbrer';
@@ -143,6 +144,10 @@
         psurSelect.required = isPsur;
         const selected = (isPsur ? psurSelect : caseSelect).selectedOptions[0];
         objectVersion.value = selected?.dataset.version || '';
+        const psurUrl = isPsur && selected?.dataset.psurUrl;
+        create.classList.toggle('d-none', Boolean(psurUrl));
+        openPsur.classList.toggle('d-none', !psurUrl);
+        openPsur.href = psurUrl || '/psur';
     };
     objectType.addEventListener('change', syncObjectFields);
     caseSelect.addEventListener('change', syncObjectFields);

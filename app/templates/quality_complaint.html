@@ -1,0 +1,123 @@
+{% extends 'base.html' %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% block title %}{{ _('Обращение по качеству') }} {{ route.route_number }} — {{ _('PV System') }}{% endblock %}
+{% set closed = state.phase == 'closed' %}
+{% set started = state.phase != 'registered' %}
+{% set editable = has_permission('edit') and not closed %}
+{% macro field(name, label, type='text', locked=False) %}<div class="qc-field"><label for="qc-{{ name }}">{{ _(label) }}</label><input id="qc-{{ name }}" type="{{ type }}" name="{{ name }}" value="{{ state.get(name) or '' }}" {% if type != 'date' %}maxlength="10000"{% endif %} {% if locked %}disabled{% endif %}></div>{% endmacro %}
+{% macro area(name, label, rows=3, locked=False) %}<div class="qc-field"><label for="qc-{{ name }}">{{ _(label) }}</label><textarea id="qc-{{ name }}" name="{{ name }}" rows="{{ rows }}" maxlength="100000" {% if locked %}disabled{% endif %}>{{ state.get(name) or '' }}</textarea></div>{% endmacro %}
+{% macro file_links(items) %}<ul class="qc-files">{% for file in items %}<li><a href="{% if file.version_id %}/quality-complaints/{{ route.id }}/files/{{ file.version_id }}{% else %}/documents/{{ file.id }}/download{% endif %}">{{ file.file_name }}</a></li>{% else %}<li class="qc-help">{{ _('Файлы не добавлены') }}</li>{% endfor %}</ul>{% endmacro %}
+{% macro file_picker(group, label, locked=False) %}<details class="qc-file-picker"><summary>{{ _(label) }}{% if files[group] %} · {{ files[group]|length }}{% endif %}</summary><div class="qc-details">{{ file_links(files[group]) }}{% if editable and not locked %}<input type="hidden" name="{{ group }}_files_present" value="true">{% for document in documents %}<label class="qc-check"><input type="checkbox" name="{{ group }}_attachment_ids" value="{{ document.id }}" {% if document.id in state.files[group] %}checked{% endif %}><span>{{ document.file_name }}</span></label>{% endfor %}{% if has_permission('upload') %}<div class="qc-field"><label for="qc-{{ group }}-upload">{{ _('Добавить файлы') }}</label><input id="qc-{{ group }}-upload" type="file" name="{{ group }}_files" multiple></div>{% endif %}{% endif %}</div></details>{% endmacro %}
+{% macro action(name, label, primary=False) %}<button type="submit" formaction="/quality-complaints/{{ route.id }}/{{ name }}" {% if primary %}class="qc-primary"{% endif %}>{{ _(label) }}</button>{% endmacro %}
+{% block content %}
+{% include "_medicine_picker_catalog.html" %}
+<link rel="stylesheet" href="{{ url_for('static', path='quality_complaints.css') }}?v=20261205-archive">
+<div id="quality-complaint" data-quality-card="{{ route.id }}" data-quality-step="{{ step }}" data-phase="{{ state.phase }}">
+<article class="qc-app" aria-label="{{ _('Обращение по качеству') }}">
+ <div class="qc-appbar"><a href="/quality-complaints">{{ _('Обращения по качеству') }}</a><span>/</span><span>{{ route.route_number }}</span></div>
+ <header class="qc-header">
+  <div class="qc-title"><h1>{{ _('Обращение по качеству') }} <span class="qc-number">{{ route.route_number }}</span></h1><span class="qc-status" data-done="{{ 'true' if closed else 'false' }}">{{ _(phase_labels[state.phase]) }}</span></div>
+  <div class="qc-summary">
+   <div class="qc-meta"><span class="qc-caption">{{ _('Исходное входящее') }}</span><a href="/safety-reports/{{ report.id }}/intake?step=registration">{{ report.safety_report_number }} ↗</a></div>
+   <div class="qc-meta"><span class="qc-caption">{{ _('Дата получения') }}</span><span class="qc-meta-value">{{ (report.received_date or report.received_at.date()).strftime('%d.%m.%Y') }}</span></div>
+   <div class="qc-meta"><span class="qc-caption">{{ _('Ответственный') }}</span><span class="qc-meta-value">{{ owner.full_name or owner.login if owner else _('Не назначен') }}</span></div>
+   <div class="qc-meta"><span class="qc-caption">{{ _('Срок по карточке') }}</span><span class="qc-meta-value">{{ state.due_date or _('Не задан') }}</span></div>
+  </div>
+  <details class="qc-source-details"><summary>{{ _('Посмотреть исходное сообщение') }}</summary><div class="qc-source"><span class="qc-help">{{ report.sender_name or '' }} · {{ report.sender_email or report.sender_phone or '' }}</span><p class="qc-read">{{ report.raw_text }}</p></div></details>
+ </header>
+ <nav class="qc-tabs" role="tablist" aria-label="{{ _('Этапы работы с обращением') }}">
+  {% for key,label,note in [('complaint','Обращение и материалы','Препарат, претензия, контакты'),('review','Рассмотрение','Внутри компании или у партнёра'),('result','Результат и завершение','Заключение и ответ заявителю')] %}<a class="qc-tab" role="tab" id="qc-tab-{{ key }}" href="?step={{ key }}" data-quality-tab="{{ key }}" aria-controls="qc-panel-{{ key }}" aria-selected="{{ 'true' if step == key else 'false' }}"><span class="qc-step-num">{{ loop.index }}</span><span><span class="qc-step-name">{{ _(label) }}</span><span class="qc-step-note">{{ _(note) }}</span></span></a>{% endfor %}
+ </nav>
+ <form action="/quality-complaints/{{ route.id }}/save" method="post" enctype="multipart/form-data" id="quality-form">
+  <input type="hidden" name="csrf" value="{{ csrf_token(request) }}"><input type="hidden" name="expected_version" value="{{ route.version }}"><input type="hidden" name="expected_report_version" value="{{ report.version }}"><input type="hidden" name="form_phase" value="{{ state.phase }}"><input type="hidden" name="return_step" value="{{ step }}">
+  <div class="qc-content">
+   {% if validation %}<div class="qc-note" role="alert">{{ _(validation) }}<p class="qc-help">{{ _('Текст остался в форме. После исправления ошибки выберите новые файлы повторно.') }}</p></div>{% endif %}
+   {% if message %}<div class="qc-note" role="status">{{ _(message) }}</div>{% endif %}
+   <div class="qc-note" role="status" data-quality-refresh hidden>{{ _('Карточка изменена в другом окне. Скопируйте несохранённый текст и обновите страницу.') }} <a href="{{ request.url.path }}">{{ _('Обновить') }}</a></div>
+   {% if closed %}<div class="qc-note" data-tone="done"><h2>{{ _('Обращение завершено') }}</h2><p>{% if state.response_mode == 'answer' %}{{ _('Ответ предоставлен') }}: {{ state.answer_date }} · {{ state.recipient }}{% else %}{{ _('Завершено без ответа') }}: {{ state.close_date }} · {{ state.no_answer_reason }}{% endif %}</p></div>{% endif %}
+   <fieldset class="qc-editor" {% if not editable %}disabled{% endif %}>
+    <section id="qc-panel-complaint" role="tabpanel" aria-labelledby="qc-tab-complaint" data-quality-panel="complaint" {% if step != 'complaint' %}hidden{% endif %}>
+     <div class="qc-grid">
+      <div class="qc-panel"><h2>{{ _('Суть обращения') }}</h2>
+       {{ area('description','В чём состоит претензия?') }}
+       <div class="qc-field"><label for="qc-products">{{ _('Препараты') }}</label><input type="hidden" name="products_present" value="true"><select id="qc-products" name="product_ids" multiple size="3" data-medicine-picker>{% for product in products %}<option value="{{ product.id }}" {% if product.id in state.product_ids %}selected{% endif %}>{{ product.product_name }}</option>{% endfor %}</select></div>
+       <div class="qc-fields">{{ field('batch','Серия') }}{{ field('expiry','Срок годности') }}</div>
+       <fieldset><legend class="qc-legend">{{ _('Вид претензии · можно выбрать несколько') }}</legend><input type="hidden" name="complaints_present" value="true">{% for code,complaint in complaint_groups %}<label class="qc-check"><input type="checkbox" name="complaints" value="{{ complaint }}" data-meddra-hlt="{{ code }}" {% if complaint in state.complaints %}checked{% endif %}><span>{{ _(complaint) }} <span class="qc-help">(HLT {{ code }})</span></span></label>{% endfor %}<details><summary>{{ _('Другие виды претензий') }}</summary><div class="qc-details">{% for complaint in legacy_complaints %}<label class="qc-check"><input type="checkbox" name="complaints" value="{{ complaint }}" {% if complaint in state.complaints %}checked{% endif %}><span>{{ _(complaint) }}</span></label>{% endfor %}</div></details></fieldset>
+       <div class="qc-fields">{{ field('detected_date','Когда обнаружено?','date') }}{{ field('location','Где обнаружено?') }}</div>
+       <details><summary>{{ _('Приобретение и условия хранения') }}</summary><div class="qc-details">{{ area('purchase','Где и когда приобретён препарат?',2) }}{{ area('storage','Условия хранения и перевозки со слов заявителя',2) }}</div></details>
+      </div>
+      <div class="qc-stack">
+       <div class="qc-panel"><h2>{{ _('Заявитель и контакты') }}</h2>
+        <div class="qc-field"><label for="qc-person-source">{{ _('Контактные данные') }}</label><select id="qc-person-source" name="person_source">{% for key,label in [('sender','Из исходного входящего'),('reporter','Первичный источник'),('manual','Ввести другого заявителя')] %}<option value="{{ key }}" {% if state.person_source == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></div>
+        <div class="qc-field" data-quality-contact-picker {% if state.person_source != 'manual' %}hidden{% endif %}><label for="qc-contact">{{ _('Выбрать из контактных лиц') }}</label><select id="qc-contact" name="contact_id"><option value="">{{ _('Указать известные сведения вручную') }}</option>{% for contact in contacts %}<option value="{{ contact.id }}" {% if contact.id == state.contact_id %}selected{% endif %}>{{ contact.full_name }}{% if contact.email %} · {{ contact.email }}{% endif %}</option>{% endfor %}</select></div>
+        {{ field('name','Кто обращается?') }}<div class="qc-fields">{{ field('email','Email','email') }}{{ field('phone','Телефон','tel') }}</div>
+        {% if has_permission('create') or has_permission('manage_reference_data') %}<label class="qc-check" data-quality-contact-save {% if state.person_source != 'manual' or state.contact_id %}hidden{% endif %}><input type="checkbox" name="save_contact" value="true" {% if save_contact_requested %}checked{% endif %}><span>{{ _('Сохранить в контактных лицах для дальнейшего использования') }}</span></label>{% endif %}
+       </div>
+       <div class="qc-panel"><h2>{{ _('Материалы и образец') }}</h2>
+        <fieldset><legend class="qc-legend">{{ _('Что имеется?') }}</legend><div class="qc-options">{% for key,label in [('has_photo','Фото'),('has_pack','Упаковка'),('has_sample','Образец')] %}<label class="qc-check"><input type="checkbox" name="{{ key }}" value="true" {% if state[key] %}checked{% endif %}><span>{{ _(label) }}</span></label>{% endfor %}</div></fieldset>
+        {{ file_picker('materials','Вложения и сведения об образце') }}
+        {{ area('sample','Где находятся упаковка и образец?',2) }}
+        <div class="qc-related"><div class="qc-field"><label for="qc-health">{{ _('Сведения о влиянии на здоровье / особой ситуации') }}</label><select id="qc-health" name="health">{% for key,label in [('unknown','Пока неизвестно'),('no','Не сообщалось'),('yes','Есть сведения')] %}<option value="{{ key }}" {% if state.health == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></div>
+         <div class="qc-stack" data-quality-health {% if state.health != 'yes' %}hidden{% endif %}>{{ area('health_note','Что сообщено?',2) }}<div class="qc-field"><label for="qc-linked-case">{{ _('Связанный ИСНР') }}</label><select id="qc-linked-case" name="linked_case_id"><option value="">{{ _('Не выбран') }}</option>{% for case in cases %}<option value="{{ case.id }}" {% if state.linked_case_id == case.id %}selected{% endif %}>{{ case.case_number }}</option>{% endfor %}</select></div><a class="qc-link" href="/safety-reports/{{ report.id }}/intake?step=pv">{{ _('Открыть НЯ и особые ситуации исходного сообщения') }} ↗</a><p class="qc-help" data-help-hint>{{ _('Сведения о НЯ или особой ситуации учитываются в отдельной связанной карточке.') }}</p>{% for case in cases %}<a class="qc-related-number" href="/cases/{{ case.id }}">{{ case.case_number }} ↗</a>{% endfor %}</div>
+        </div>
+       </div>
+      </div>
+     </div>
+    </section>
+    <section id="qc-panel-review" role="tabpanel" aria-labelledby="qc-tab-review" data-quality-panel="review" {% if step != 'review' %}hidden{% endif %}>
+     <div class="qc-grid">
+      <div class="qc-panel"><h2>{{ _('Маршрут рассмотрения') }}</h2>
+       <fieldset class="qc-route" {% if started %}disabled{% endif %}>{% for key,label,note in [('external','Производитель / партнёр','Передача и контроль заключения'),('internal','Внутри компании','Собственный исполнитель')] %}<label class="qc-route-choice"><input type="radio" name="review_route" value="{{ key }}" {% if state.review_route == key %}checked{% endif %}><span>{{ _(label) }}<small>{{ _(note) }}</small></span></label>{% endfor %}</fieldset>
+       <div class="qc-fields"><div class="qc-field"><label for="qc-owner">{{ _('Ответственный за обращение') }}</label><select id="qc-owner" name="owner_id"><option value="">{{ _('Не назначен') }}</option>{% for user in users %}<option value="{{ user.id }}" {% if state.owner_id == user.id %}selected{% endif %}>{{ user.full_name or user.login }}</option>{% endfor %}</select></div>{{ field('due_date','Срок по карточке','date') }}</div><p class="qc-help" data-help-hint>{{ _('Срок устанавливается вручную.') }}</p>
+       <div class="qc-stack" data-quality-route="external" {% if state.review_route != 'external' %}hidden{% endif %}>
+        <div class="qc-field">{{ partner_picker(partners, 'qc-partner', 'partner_id', _('Производитель / партнёр'), _('Указать вручную'), state.partner_id, attrs=({'disabled': ''} if started else {})) }}</div>
+        {{ field('partner_name','Название получателя, если его нет в справочнике',locked=started) }}
+        <div class="qc-fields">{{ field('partner_contact','Контакт / подразделение',locked=started) }}{{ field('external_number','Номер обращения у партнёра') }}</div>
+        <div class="qc-fields">{{ field('transfer_date','Дата фактической передачи','date',started) }}{{ field('expected_date','Ожидаемое заключение','date') }}</div>
+        {{ area('transfer_note','Что передано и каким способом?',locked=started) }}
+       </div>
+       <div class="qc-stack" data-quality-route="internal" {% if state.review_route != 'internal' %}hidden{% endif %}>{{ field('assignee','Подразделение / исполнитель',locked=started) }}<div class="qc-fields">{{ field('start_date','Дата начала рассмотрения','date',started) }}{{ field('internal_due','Срок рассмотрения','date') }}</div>{{ area('task','Задача рассмотрения',locked=started) }}</div>
+       {% if started and not closed %}<div class="qc-note">{{ _('Начатый маршрут зафиксирован. Предыдущие сведения сохраняются в истории.') }}</div>{% if editable %}{{ action('change-route','Изменить маршрут') }}{% endif %}{% endif %}
+      </div>
+      <div class="qc-stack"><div class="qc-panel"><h2>{{ _('Ход рассмотрения') }}</h2><p class="qc-help">{{ _(phase_labels[state.phase]) }}</p>{{ file_picker('work','Документы рассмотрения') }}{% if editable %}<div class="qc-field"><label for="qc-update">{{ _('Выполненное действие или полученная информация') }}</label><textarea id="qc-update" name="update_note" rows="4" maxlength="100000">{{ update_note }}</textarea></div>{{ action('update','Добавить запись') }}{% endif %}</div>
+       <div class="qc-panel"><h2>{{ _('Кратко об обращении') }}</h2><dl class="qc-dl"><div><dt>{{ _('Суть претензии') }}</dt><dd class="qc-read">{{ state.description or '—' }}</dd></div><div><dt>{{ _('Серия') }}</dt><dd>{{ state.batch or '—' }}</dd></div><div><dt>{{ _('Сведения о влиянии на здоровье / особой ситуации') }}</dt><dd>{{ _('Есть сведения') if state.health == 'yes' else _('Не сообщалось') if state.health == 'no' else _('Пока неизвестно') }}</dd></div></dl></div>
+      </div>
+     </div>
+    </section>
+    <section id="qc-panel-result" role="tabpanel" aria-labelledby="qc-tab-result" data-quality-panel="result" {% if step != 'result' %}hidden{% endif %}>
+     <div class="qc-grid">
+      <div class="qc-panel"><h2>{{ _('Результат рассмотрения') }}</h2>
+       <fieldset class="qc-stack" {% if state.phase == 'ready' %}disabled{% endif %}><div class="qc-field"><label for="qc-result">{{ _('Результат') }}</label><select id="qc-result" name="result"><option value="">{{ _('Не выбран') }}</option>{% for key,label in results.items() %}<option value="{{ key }}" {% if state.result == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></div>
+        <div class="qc-fields">{{ field('conclusion_author','Кто предоставил заключение') }}{{ field('conclusion_date','Дата заключения','date') }}</div>{{ area('conclusion','Заключение',5) }}{{ area('measures','Принятые / предложенные меры',2) }}</fieldset>
+       {{ file_picker('result','Документы с результатами',locked=state.phase == 'ready') }}
+       {% if state.phase == 'ready' %}<div class="qc-note">{{ _('Результат зарегистрирован. Обращение остаётся открытым до завершения работы с заявителем.') }}</div>{% if editable %}{{ action('revise-result','Уточнить результат') }}{% endif %}{% elif editable and started %}{{ action('result','Зафиксировать результат') }}{% endif %}
+      </div>
+      <div class="qc-panel"><h2>{{ _('Ответ заявителю и завершение') }}</h2>
+       <div class="qc-field"><label for="qc-response-mode">{{ _('Вариант завершения') }}</label><select id="qc-response-mode" name="response_mode">{% for key,label in [('answer','Ответ предоставлен'),('no_answer','Завершить без ответа')] %}<option value="{{ key }}" {% if state.response_mode == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></div>
+       <div class="qc-stack" data-quality-answer {% if state.response_mode != 'answer' %}hidden{% endif %}>
+        {{ field('recipient','Получатель ответа') }}<div class="qc-fields"><div class="qc-field"><label for="qc-channel">{{ _('Способ ответа') }}</label><select id="qc-channel" name="channel">{% for key,label in channels.items() %}<option value="{{ key }}" {% if state.channel == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></div>{{ field('answer_date','Дата фактического ответа','date') }}</div>
+        {{ field('destination','Адрес / контакт получателя') }}<div class="qc-field"><label for="qc-answer_text" data-quality-answer-label>{{ _('Запись о телефонном ответе') if state.channel == 'phone' else _('Содержание предоставленного ответа') }}</label><textarea id="qc-answer_text" name="answer_text" rows="5" maxlength="100000">{{ state.answer_text }}</textarea></div>
+        {{ file_picker('proof','Подтверждение ответа') }}<p class="qc-help" data-help-hint>{{ _('Фиксируется уже предоставленный ответ заявителю.') }}</p>
+       </div>
+       <div class="qc-stack" data-quality-no-answer {% if state.response_mode != 'no_answer' %}hidden{% endif %}>{{ area('no_answer_reason','Причина завершения без ответа') }}{{ field('close_date','Дата завершения','date') }}</div>
+      </div>
+     </div>
+    </section>
+   </fieldset>
+   <details class="qc-history"><summary>{{ _('История работы') }} · {{ state.history|length + 1 }}</summary><ol class="qc-events">{% for event in state.history|reverse %}<li><time>{{ local_time(event.at) }}</time><div><p>{{ _(event_labels.get(event.action,event.action)) }}</p><span class="qc-help">{{ event.actor }}</span>{% if event.note %}<p class="qc-read">{{ _(event.note) }}</p>{% endif %}{{ file_links(event.files) if event.files else '' }}</div></li>{% endfor %}<li><time>{{ local_time(route.created_at.isoformat()) }}</time><p>{{ _('Зарегистрировано') }} · {{ route.route_number }}</p></li></ol>
+    {% for version in state.route_versions|reverse %}<details class="qc-history-version"><summary>{{ _('Маршрут рассмотрения') }} {{ version.number }} · {{ _('Производитель / партнёр') if version.review_route == 'external' else _('Внутри компании') }}</summary><div class="qc-details"><span>{{ version.partner_label if version.review_route == 'external' else version.assignee }} · {{ version.transfer_date if version.review_route == 'external' else version.start_date }}</span><p class="qc-read">{{ version.transfer_note if version.review_route == 'external' else version.task }}</p>{{ file_links(version.files) }}</div></details>{% endfor %}
+    {% for version in state.result_versions|reverse %}<details class="qc-history-version"><summary>{{ _('Версия заключения') }} {{ version.number }} · {{ _(results.get(version.result,version.result)) }}</summary><div class="qc-details"><span>{{ version.conclusion_author }} · {{ version.conclusion_date }}</span><p class="qc-read">{{ version.conclusion }}</p><p class="qc-read">{{ version.measures }}</p>{{ file_links(version.files) }}</div></details>{% endfor %}
+   </details>
+  </div>
+  <footer class="qc-footer"><p class="qc-help qc-footer-hint" data-help-hint>{{ _('Сведения доступны для просмотра.') if closed else _('Переход между этапами не меняет статус обращения.') }}</p><div class="qc-actions">
+   {% if editable %}<button type="submit">{{ _('Сохранить') }}</button><button type="button" class="qc-primary" data-quality-next="review" data-quality-footer="complaint" {% if step != 'complaint' %}hidden{% endif %}>{{ _('Перейти к рассмотрению') }}</button>
+    <span data-quality-footer="review" {% if step != 'review' %}hidden{% endif %}>{% if not started %}<button type="submit" class="qc-primary" formaction="/quality-complaints/{{ route.id }}/start" data-quality-start>{{ _('Зафиксировать передачу') if state.review_route == 'external' else _('Начать рассмотрение') }}</button>{% else %}<button type="button" class="qc-primary" data-quality-next="result">{{ _('Перейти к результату') }}</button>{% endif %}</span>
+    <span data-quality-footer="result" {% if step != 'result' %}hidden{% endif %}>{% if started %}{{ action('complete','Зафиксировать ответ и завершить' if state.response_mode == 'answer' else 'Завершить без ответа',True) }}{% else %}<span class="qc-help">{{ _('Сначала зафиксируйте начало рассмотрения.') }}</span>{% endif %}</span>
+   {% endif %}
+  </div></footer>
+ </form>
+</article>
+</div>
+<script type="application/json" id="quality-contact-data">{{ {'contacts':contact_data,'people':people}|tojson }}</script>
+<script src="{{ url_for('static', path='quality_complaints.js') }}?v=20261120-1"></script>
+{% endblock %}

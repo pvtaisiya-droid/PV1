@@ -1,14 +1,15 @@
 <!doctype html>
+{% from '_help_settings.html' import show_help %}
 <html lang="{{ request.state.lang }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}{{ _('PV System') }}{% endblock %}</title>
     <link href="{{ url_for('static', path='vendor/bootstrap-5.3.3.min.css') }}" rel="stylesheet">
-    <link href="{{ url_for('static', path='style.css') }}?v=20261117-merged-1" rel="stylesheet">
+    <link href="{{ url_for('static', path='style.css') }}?v=20261205-product-registration-form" rel="stylesheet">
+    <link href="{{ url_for('static', path='medicine_picker.css') }}?v=20261123-2" rel="stylesheet">
 </head>
-<body data-page="{{ active_page|default('dashboard') }}" data-lang="{{ request.state.lang }}">
-{% if instance_label %}<div class="alert alert-info rounded-0 mb-0 text-center" role="status">{{ instance_label }}</div>{% endif %}
+<body class="{% block body_class %}{% endblock %}" data-page="{{ active_page|default('dashboard') }}" data-lang="{{ request.state.lang }}"{% if not show_help %} data-hide-help{% endif %}>
 {% set nav_page = active_page|default('dashboard') %}
 {% set active_user = current_user() %}
 {% set active_roles = current_roles() %}
@@ -47,7 +48,7 @@
 {%- endmacro %}
 
 <div class="app-layout">
-    <aside class="app-sidebar d-none d-lg-flex">
+    <aside id="app-sidebar" class="app-sidebar d-none d-lg-flex">
         <a class="sidebar-brand" href="/" title="{{ _('PV System') }}" aria-label="ARS PharmRussia PV System">
             <span class="sidebar-mark">PV</span>
             <span class="sidebar-name">{{ _('PV System') }}</span>
@@ -69,7 +70,7 @@
     </div>
 
     <div class="app-main">
-        <header class="app-topbar">
+        <header id="app-topbar" class="app-topbar">
             <button class="btn btn-outline-secondary btn-sm icon-only d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#mainSidebar" aria-controls="mainSidebar" title="{{ _('Menu') }}">
                 <i data-lucide="menu"></i>
             </button>
@@ -101,13 +102,27 @@
                     </button>
                 </form>
                 {% endif %}
-                <div class="btn-group btn-group-sm language-switch" role="group" aria-label="Language">
-                    <a class="btn btn-outline-secondary {% if request.state.lang == 'ru' %}active{% endif %}" href="{{ lang_url('ru') }}">RU</a>
-                    <a class="btn btn-outline-secondary {% if request.state.lang == 'en' %}active{% endif %}" href="{{ lang_url('en') }}">EN</a>
+                <div class="d-inline-flex align-items-center gap-2">
+                    {% if request.url.path != '/tasks/new' and (has_permission('create') or has_permission('create_related_requests') or has_permission('comment')) %}
+                    {% block topbar_add_task %}
+                    {% set topbar_return_to = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+                    <a class="btn btn-outline-primary btn-sm icon-button" href="/tasks/new{% if request.method == 'GET' %}?return_to={{ topbar_return_to|urlencode }}{% endif %}" title="{{ _('Add task') }}" aria-label="{{ _('Add task') }}">
+                        <i data-lucide="plus" aria-hidden="true"></i><span class="d-inline">{{ _('Add task') }}</span>
+                    </a>
+                    {% endblock %}
+                    {% endif %}
+                    <div class="btn-group btn-group-sm language-switch" role="group" aria-label="Language">
+                        <a class="btn btn-outline-secondary {% if request.state.lang == 'ru' %}active{% endif %}" href="{{ lang_url('ru') }}">RU</a>
+                        <a class="btn btn-outline-secondary {% if request.state.lang == 'en' %}active{% endif %}" href="{{ lang_url('en') }}">EN</a>
+                    </div>
                 </div>
+                {% block page_guide_button %}
+                {% if show_help and not hide_page_guide %}
                 <button class="btn btn-outline-primary btn-sm icon-button page-guide-button" type="button" data-page-guide-open title="{% if request.state.lang == 'ru' %}Помощь по странице{% else %}Page help{% endif %}">
                     <i data-lucide="circle-help"></i><span>{% if request.state.lang == 'ru' %}Помощь{% else %}Help{% endif %}</span>
                 </button>
+                {% endif %}
+                {% endblock %}
                 {% if request.state.app_mode != 'prod' %}
                 <a class="btn btn-outline-secondary btn-sm icon-button" href="/docs" title="{{ _('API docs') }}">
                     <i data-lucide="book-open"></i><span>{{ _('API') }}</span>
@@ -117,6 +132,9 @@
         </header>
 
         <main class="container-fluid app-shell app-content py-4">
+            {% if request.query_params.get('task_saved') == '1' %}
+            <div class="alert alert-success py-2" role="status">{{ _('Task saved.') }}</div>
+            {% endif %}
             {% block content %}{% endblock %}
         </main>
     </div>
@@ -128,6 +146,12 @@
     if (window.lucide) {
         window.lucide.createIcons();
     }
+
+    const appContent = document.querySelector("main.app-content");
+    appContent.querySelectorAll(".icon-only[title], .icon-button[title]").forEach((button) => {
+        if (!button.getAttribute("aria-label")) button.setAttribute("aria-label", button.getAttribute("title"));
+    });
+    appContent.querySelectorAll("[required]").forEach((field) => field.setAttribute("aria-required", "true"));
 
     (function () {
         const layout = document.querySelector(".app-layout");
@@ -289,6 +313,7 @@
         const action = form.getAttribute("action") || "";
         const isSoftDelete = action.endsWith("/delete") || action.includes("/delete?") || action.endsWith("/archive") || action.includes("/archive?");
         function markSubmitting() {
+            if (form.method.toLowerCase() === "get") return;
             const submitter = event.submitter;
             if (submitter instanceof HTMLButtonElement && submitter.type === "submit" && !submitter.disabled) {
                 submitter.dataset.originalText = submitter.textContent.trim();
@@ -317,7 +342,11 @@
         }
     });
 </script>
-<script src="{{ url_for('static', path='user_guide.js') }}?v=20261116-unified-registration-1"></script>
+{% if show_help %}
+<script src="{{ url_for('static', path='user_guide.js') }}?v=20261201-help-visibility"></script>
+{% endif %}
 <script src="{{ url_for('static', path='concurrency_forms.js') }}"></script>
+<script src="{{ url_for('static', path='dra_select.js') }}?v=2"></script>
+<script src="{{ url_for('static', path='medicine_picker.js') }}?v=20261123-2"></script>
 </body>
 </html>

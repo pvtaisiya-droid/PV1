@@ -1,0 +1,67 @@
+<section class="border-top pt-3 mb-4" id="psur-registrations">
+    {% macro certificate_link(row) %}
+        {% if row.certificate %}
+        <a href="/registration-certificates?product_id={{ row.product.id }}&amp;search={{ row.number|urlencode }}&amp;open_certificate={{ row.certificate.id }}#registration-{{ row.certificate.id }}">{{ row.number }}</a>
+        {% else %}
+        <a href="/products/{{ row.product.id }}">{{ row.number }}</a>
+        {% endif %}
+    {% endmacro %}
+    <h3 class="h6">Действующие РУ</h3>
+    {% if registrations.current %}
+    <div class="table-responsive psur-table">
+        <table class="table table-sm align-middle">
+            <thead><tr><th scope="col">Препарат</th><th scope="col">Номер РУ</th><th scope="col">Страна</th><th scope="col">Дата регистрации</th><th scope="col">Действует до</th><th scope="col">Держатель РУ</th></tr></thead>
+            <tbody>
+                {% for row in registrations.current %}
+                {% set certificate = row.certificate %}
+                <tr>
+                    <td>{{ row.product.product_name }}</td>
+                    <td>{{ certificate_link(row) }}{% if row.previous_registration %}<small class="d-block text-secondary">В ПООБ указано РУ {{ row.previous_registration }}</small>{% endif %}</td>
+                    <td>{{ row.country or '—' }}</td>
+                    <td>{{ day(certificate.registration_date) if certificate else '—' }}</td>
+                    <td>{{ day(certificate.valid_until) if certificate else '—' }}</td>
+                    <td>{{ (certificate.holder if certificate else none) or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="small text-secondary">Для состава этого ПООБ действующие РУ в реестре не найдены.</p>
+    {% endif %}
+    {% if registrations.previous %}
+    <h3 class="h6 mt-3">Другие РУ в составе отчёта</h3>
+    <ul class="small">
+        {% for row in registrations.previous %}
+        <li>{{ row.product.product_name }} · {{ certificate_link(row) }} · {{ _(row.status) }}{% if row.certificate.valid_until %} · срок до {{ day(row.certificate.valid_until) }}{% endif %}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    <h3 class="h6 mt-3">Изменения РУ за отчётный период</h3>
+    {% if not has_permission('audit_view') %}
+    <p class="small text-secondary mb-0">Для просмотра истории РУ нужен доступ к журналу аудита.</p>
+    {% elif not registrations.has_period %}
+    <p class="small text-secondary mb-0">Отчётный период в карточке не указан.</p>
+    {% elif registrations.history %}
+    <div class="table-responsive psur-table">
+        <table class="table table-sm align-middle mb-0">
+            <thead><tr><th scope="col">Дата</th><th scope="col">Препарат</th><th scope="col">Номер РУ</th><th scope="col">Изменение</th><th scope="col">Было</th><th scope="col">Стало</th></tr></thead>
+            <tbody>
+                {% for row in registrations.history %}
+                <tr>
+                    <td class="text-nowrap">{{ day(row.date) }}</td>
+                    <td>{{ row.product.product_name }}</td>
+                    <td>{{ row.certificate.registration_number }}</td>
+                    <td>{{ row.label }}</td>
+                    <td>{{ _(row.old) if row.status_change and row.old else row.old or '—' }}</td>
+                    <td>{{ _(row.new) if row.status_change and row.new else row.new or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="small text-secondary mb-0">За отчётный период изменения РУ в базе не найдены.</p>
+    {% endif %}
+</section>

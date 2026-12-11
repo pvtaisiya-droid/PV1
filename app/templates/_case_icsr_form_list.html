@@ -1,0 +1,22 @@
+{% macro icsr_form_list(drafts, compact=false, preview_only=false, empty='Формы ещё не созданы.') %}
+{% for draft in drafts %}
+<div class="icsr-form-row">
+    <div>
+        <div class="fw-semibold">{{ icsr_template_titles[draft.template_code] }}{% if draft.partner_id %} · {{ draft.template_code }}{% endif %}</div>
+        <div class="icsr-form-meta">{{ icsr_message_labels.get(draft.followup_id, 'Повторное сообщение') if draft.followup_id else 'Первичное сообщение' }}
+            <span class="status-pill {% if draft.status == 'prepared' %}pv-status-success{% else %}icsr-draft-status{% endif %}">{{ 'Подготовлена' if draft.status == 'prepared' else 'Черновик' }}</span>
+        </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        {% if can_edit_icsr and not preview_only %}
+        <a class="btn icsr-button btn-sm" href="/cases/{{ case.id }}/forms/{{ draft.id }}">{{ 'Продолжить заполнение' if draft.status == 'draft' else 'Открыть' }}</a>
+        {% endif %}
+        {% if not compact or preview_only or not can_edit_icsr %}
+        <a class="btn icsr-button btn-sm" href="/cases/{{ case.id }}/forms/{{ draft.id }}?preview=true">Предпросмотр</a>
+        {% endif %}
+    </div>
+</div>
+{% else %}
+<p class="icsr-form-empty">{{ empty }}</p>
+{% endfor %}
+{% endmacro %}

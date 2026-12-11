@@ -1,3 +1,6 @@
+{% from "_dra_select.html" import partner_picker with context %}
+{% from "_international_registration_date.html" import date_select with context %}
+{% from "_product_trade_names.html" import foreign_names with context %}
 {% set selected_substance = namespace(id='') %}
 {% for link in product.substance_links if not link.is_deleted and link.substance and not link.substance.is_deleted and link.substance_role == 'active' and link.is_primary %}
     {% if not selected_substance.id %}
@@ -5,13 +8,19 @@
     {% endif %}
 {% endfor %}
 {% set normalized_product_status = product.display_status %}
-<form class="row g-2 align-items-end" method="post" action="/products/{{ product.id }}/edit">
+<form class="row g-2" method="post" action="/products/{{ product.id }}/edit">
     <input type="hidden" name="detail_form" value="true">
     <input type="hidden" name="expected_version" value="{{ product.version }}">
+    <input type="hidden" name="edit_trade_names" value="true">
     <div class="col-md-3">
-        <label class="form-label">{{ _('Trade name') }}</label>
+        <label class="form-label">{{ _('Russian trade name') }}</label>
         <input class="form-control form-control-sm" name="product_name" value="{{ product.product_name }}" placeholder="{{ _('Trade name') }}" required>
     </div>
+    <div class="col-md-3">
+        <label class="form-label" for="edit-product-name-en">{{ _('English trade name') }}</label>
+        <input class="form-control form-control-sm" id="edit-product-name-en" name="product_name_en" value="{{ product.product_name_en or '' }}" maxlength="255">
+    </div>
+    <div class="col-12">{{ foreign_names(product.foreign_trade_names) }}</div>
     <div class="col-md-3">
         <label class="form-label">{{ _('Active substance') }}</label>
         <select class="form-select form-select-sm" name="active_substance_id">
@@ -21,6 +30,7 @@
             {% endfor %}
         </select>
     </div>
+    <div class="col-md-3">{{ date_select(substances, 'edit-product-registration-date', product.registration_date_choice, compact=true) }}</div>
     <div class="col-md-2">
         <label class="form-label">{{ _('Dosage form') }}</label>
         <select class="form-select form-select-sm" name="dosage_form_id">
@@ -35,13 +45,7 @@
         <input class="form-control form-control-sm" name="strength" value="{{ product.strength or '' }}" placeholder="500 mg">
     </div>
     <div class="col-md-2">
-        <label class="form-label">{{ _('DRA') }}</label>
-        <select class="form-select form-select-sm" name="mah_partner_id">
-            <option value="">{{ _('None') }}</option>
-            {% for partner in partners %}
-            <option value="{{ partner.id }}" {% if product.mah_partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-            {% endfor %}
-        </select>
+        {{ partner_picker(partners, 'edit-product-dra', 'mah_partner_id', _('DRA'), _('None'), product.mah_partner_id, compact=true) }}
     </div>
     <div class="col-md-3">
         <label class="form-label">{{ _('Status') }}</label>
@@ -57,7 +61,19 @@
         <label class="form-label">{{ _('Comment') }}</label>
         <input class="form-control form-control-sm" name="comment" value="{{ product.comment or '' }}" placeholder="{{ _('Short note for colleagues') }}">
     </div>
-    <div class="col-md-3 d-flex gap-2">
+    {% if normalized_product_status != 'registration_in_progress' or product.rmp_not_previously_developed or product.psur_not_previously_developed %}
+    <fieldset class="col-12">
+        <legend class="h6 mb-2">{{ _('Document history') }}</legend>
+        {% for field, label in [('rmp_not_previously_developed', 'RMP'), ('psur_not_previously_developed', 'PSUR/PBRER Local')] %}
+        <input type="hidden" name="{{ field }}" value="false">
+        <label class="form-check form-check-inline">
+            <input class="form-check-input" type="checkbox" name="{{ field }}" value="true" {% if product|attr(field) %}checked{% endif %}>
+            <span class="form-check-label">{{ _(label) }} · {{ _('Previously not developed') }}</span>
+        </label>
+        {% endfor %}
+    </fieldset>
+    {% endif %}
+    <div class="col-md-3 d-flex gap-2 align-self-end">
         <button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="save"></i><span>{{ _('Save product') }}</span></button>
         <a class="btn btn-outline-secondary btn-sm icon-button" href="/products/{{ product.id }}"><i data-lucide="x"></i><span>{{ _('Cancel') }}</span></a>
     </div>

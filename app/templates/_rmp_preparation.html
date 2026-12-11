@@ -1,0 +1,85 @@
+<nav class="rmp-tabs rmp-subtabs" aria-label="{{ _('Подготовка') }}">
+    {% for key, name in prep_tabs.items() %}
+    <a href="{{ card_url(card, version, 'preparation', key) }}" {% if prep == key %}aria-current="page"{% endif %}>{{ _(name) }}</a>
+    {% endfor %}
+</nav>
+{% if prep == 'parts' %}
+<section class="rmp-panel">
+    {% set checked = version.parts.values()|select('equalto', 'checked')|list|length %}
+    <h2>{{ _('Части ПУР') }} <span class="rmp-status" data-state="{{ 'accepted' if checked == 7 else 'draft' }}">{{ checked }} / 7 {{ _('проверено') }}</span></h2>
+    <form class="rmp-stack" method="post" action="/rmp/{{ card.id }}/parts">
+        {% if draft and can_edit %}{{ hidden(request, card, version) }}{% endif %}
+        <ul class="rmp-rows rmp-parts">
+        {% for key, caption in rmp.PARTS.items() %}
+            <li>
+                <span><strong>{{ key }}.</strong> {{ _(caption) }}</span>
+                {% if draft and can_edit %}{{ select('Статус проверки', 'part_' ~ key, rmp.PART_STATES.items(), version.parts[key]) }}
+                {% else %}{{ _(rmp.PART_STATES[version.parts[key]]) }}{% endif %}
+            </li>
+        {% endfor %}
+        </ul>
+        {% if draft and can_edit %}{{ button('Сохранить отметки') }}{% endif %}
+    </form>
+</section>
+{% elif prep == 'risks' %}
+{% macro risk_fields(risk) %}
+    {{ field('Проблема безопасности', 'name', risk.get('name'), required=true) }}
+    {{ select('Категория', 'category', rmp.CATEGORIES.items(), risk.get('category')) }}
+    {{ area('Основание', 'basis', risk.get('basis'), true) }}
+    {{ area('Меры минимизации', 'measure', risk.get('measure')) }}
+    {{ area('Мероприятия ФН', 'pv', risk.get('pv')) }}
+    {{ button() }}
+{% endmacro %}
+<section class="rmp-panel">
+    <h2>{{ _('Проблемы безопасности') }}</h2>
+    {% if version.risks %}
+    <ul class="rmp-rows">
+        {% for risk in version.risks %}
+        <li>
+            <strong>{{ risk.name }}</strong>
+            <small>{{ _(rmp.CATEGORIES[risk.category]) }}</small>
+            <dl class="rmp-facts">
+                <dt>{{ _('Основание') }}</dt><dd>{{ risk.basis }}</dd>
+                <dt>{{ _('Меры минимизации') }}</dt><dd>{{ risk.measure or '—' }}</dd>
+                <dt>{{ _('Мероприятия ФН') }}</dt><dd>{{ risk.pv or '—' }}</dd>
+            </dl>
+            {% if draft and can_edit %}
+            {% set retry = failed_action == 'risk_edit' and submitted.get('item') == risk.id %}
+            <details {% if retry %}open{% endif %}><summary>{{ _('Редактировать') }}</summary>
+                <form method="post" action="/rmp/{{ card.id }}/risk_edit" class="rmp-form">
+                    {{ hidden(request, card, version) }}
+                    <input type="hidden" name="item" value="{{ risk.id }}">
+                    {{ risk_fields(submitted if retry else risk) }}
+                </form>
+            </details>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}<p class="rmp-empty">{{ _('Проблемы безопасности пока не добавлены.') }}</p>{% endif %}
+</section>
+{% if draft and can_edit %}
+<details class="rmp-panel" {% if failed_action == 'risk' %}open{% endif %}>
+    <summary>{{ _('Добавить проблему безопасности') }}</summary>
+    <form method="post" action="/rmp/{{ card.id }}/risk" class="rmp-form">
+        {{ hidden(request, card, version) }}
+        {{ risk_fields(submitted if failed_action == 'risk' else {}) }}
+    </form>
+</details>
+{% endif %}
+{% else %}
+<section class="rmp-panel">
+    <h2>{{ _('Исходные материалы') }}</h2>
+    <ul class="rmp-rows">
+        {% for item in version.materials %}<li>{{ file_link(card, item) }}</li>{% endfor %}
+    </ul>
+    {% if not version.materials %}<p class="rmp-empty">{{ _('Исходные материалы пока не загружены.') }}</p>{% endif %}
+    {% if draft and can_edit and can_upload %}
+    <form method="post" action="/rmp/{{ card.id }}/material" enctype="multipart/form-data" class="rmp-inline">
+        {{ hidden(request, card, version) }}
+        {{ field('Исходный материал', 'material', type='file', required=true) }}
+        <button class="btn btn-primary btn-sm" type="submit">{{ _('Загрузить') }}</button>
+    </form>
+    {% endif %}
+</section>
+{% endif %}

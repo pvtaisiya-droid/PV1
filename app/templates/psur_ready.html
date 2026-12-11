@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Загрузить готовый ПООБ{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/psur_workspace.css?v=3">
+<div class="psur-workspace">
+    <nav class="mb-3" aria-label="Путь к загрузке"><a href="/psur">План ПООБ</a></nav>
+    {% include "_psur_messages.html" %}
+    <h1 class="h3 mb-3">Загрузить готовый ПООБ</h1>
+    {% if has_permission('edit') %}
+    <section class="surface mb-3">
+        <h2 class="h5">Выбрать отчёт из плана</h2>
+        {% set eligible = namespace(count=0) %}
+        <ul class="list-unstyled mb-0">
+        {% for entry in entries if upload_mode(entry.report) %}
+            {% set eligible.count = eligible.count + 1 %}
+            <li class="border-top py-2">
+                <a href="/psur/reports/{{ entry.report.number }}?tab=versions#upload-version">{{ report_label(entry.report) }} · {{ entry.inn }} · {{ period(entry.report) }}</a>
+                <small class="d-block text-secondary">{{ entry.holder.partner_name if entry.holder else 'Держатель не установлен' }} · {{ entry.scope|map(attribute='product_name')|unique|join(', ') }}</small>
+            </li>
+        {% endfor %}
+        </ul>
+        {% if not eligible.count %}<p class="text-secondary mb-0">В этой выборке нет отчётов, для которых доступна загрузка файла.</p>{% endif %}
+    </section>
+    {% endif %}
+    {% if has_permission('create') %}
+    <a class="btn btn-primary btn-sm" href="/psur/plans/new?origin=ready{% if holder %}&amp;holder={{ holder|urlencode }}{% endif %}{% if substance %}&amp;substance={{ substance|urlencode }}{% endif %}">Создать отчёт вне плана</a>
+    {% endif %}
+</div>
+{% endblock %}

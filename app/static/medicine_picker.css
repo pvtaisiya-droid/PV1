@@ -1,0 +1,36 @@
+.medicine-picker{display:flex;align-items:center;gap:12px;width:100%;max-width:100%;min-width:0;min-height:38px;padding:6px 10px;border:1px solid var(--pv-line,#d8d9db);border-radius:7px;background:var(--pv-surface,#fff);color:var(--pv-ink,#24313d);font-size:14px;line-height:1.5;box-sizing:border-box;}
+.medicine-picker-summary{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;}
+.medicine-picker-total{color:var(--pv-muted,#66727e);}
+.medicine-picker .medicine-picker-edit,#quality-complaint .medicine-picker .medicine-picker-edit{flex:0 0 auto;white-space:nowrap;border:0;background:transparent;color:var(--qc-action,var(--pv-primary-dark,#008dc6));font:inherit;padding:4px 0;cursor:pointer;}
+.medicine-picker .medicine-picker-edit:disabled{opacity:.6;cursor:default;}
+.medicine-picker:focus-within{outline:2px solid var(--pv-primary-dark,#008dc6);outline-offset:2px;}
+.medicine-picker select[hidden],.medicine-dialog [hidden]{display:none!important;}
+.medicine-dialog{width:380px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 32px);margin:auto;padding:16px;border:1px solid var(--pv-line,#d8d9db);border-radius:12px;background:var(--pv-surface,#fff);color:var(--pv-ink,#24313d);box-shadow:0 12px 40px #22344f40;font:400 14px/1.45 system-ui,sans-serif;box-sizing:border-box;}
+.medicine-dialog[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:12px;}
+.medicine-dialog::backdrop{background:#27344660;}
+.medicine-dialog *{box-sizing:border-box;}
+.medicine-dialog-header{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.medicine-dialog-title{margin:0;font:500 16px/1.4 system-ui,sans-serif;}
+.medicine-dialog-close{flex:0 0 auto;width:30px;height:30px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--pv-muted,#66727e);font:24px/1 system-ui,sans-serif;cursor:pointer;}
+.medicine-dialog-search{width:100%;min-width:0;padding:8px 10px;border:1px solid var(--pv-line,#d8d9db);border-radius:7px;background:var(--pv-surface,#fff);color:inherit;font:inherit;}
+.medicine-dialog-options{min-height:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;}
+.medicine-dialog-option{display:flex;align-items:flex-start;gap:10px;margin:0;padding:9px 8px;border-radius:6px;cursor:pointer;}
+.medicine-dialog-option:hover,.medicine-dialog-close:hover{background:var(--pv-bg,#f5f7f8);}
+.medicine-dialog-option:has(input:checked){background:var(--pv-primary-soft,#eaf5fc);}
+.medicine-dialog-option input{flex:0 0 auto;width:16px;height:16px;margin:2px 0 0;accent-color:var(--pv-primary-dark,#008dc6);}
+.medicine-dialog-option span{min-width:0;overflow-wrap:anywhere;}
+.medicine-dialog-product{padding:4px 0;border-bottom:1px solid var(--pv-line,#d8d9db);}
+.medicine-dialog-product>.medicine-dialog-option-content{padding:9px 8px 4px;}
+.medicine-dialog-option-content{display:block;min-width:0;overflow-wrap:anywhere;}
+.medicine-dialog-product-name{font-weight:600;}
+.medicine-dialog-meta{display:block;color:var(--pv-muted,#66727e);font-size:12px;}
+.medicine-dialog-registrations{margin:0 6px 4px 26px;}
+.medicine-dialog-registrations summary{color:var(--pv-primary-dark,#008dc6);cursor:pointer;padding:4px 0;}
+.medicine-dialog-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--pv-line,#d8d9db);}
+.medicine-dialog-count,.medicine-dialog-empty{color:var(--pv-muted,#66727e);font-size:12px;}
+.medicine-dialog-empty{padding:18px 8px;}
+.medicine-dialog-actions{display:flex;gap:8px;}
+.medicine-dialog-button{padding:7px 10px;border:1px solid var(--pv-line,#d8d9db);border-radius:7px;background:var(--pv-surface,#fff);color:inherit;font:inherit;cursor:pointer;}
+.medicine-dialog-primary{background:var(--pv-primary-dark,#008dc6);border-color:var(--pv-primary-dark,#008dc6);color:#fff;}
+.medicine-dialog :is(button,input,summary):focus-visible{outline:2px solid var(--pv-primary-dark,#008dc6);outline-offset:2px;}
+@media(pointer:coarse){.medicine-picker .medicine-picker-edit,.medicine-dialog button{min-height:44px;}.medicine-dialog-close{width:44px;}.medicine-dialog-search{min-height:44px;font-size:16px;}.medicine-dialog-option{min-height:44px;}}

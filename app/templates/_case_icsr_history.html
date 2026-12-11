@@ -1,0 +1,76 @@
+{% set event_names = {
+    'Case': {'create': 'Случай зарегистрирован', 'status_change': 'Изменён этап обработки',
+             'edit': 'Обновлены данные случая', 'number_corrected': 'Исправлен номер случая',
+             'lallemand_number_normalized': 'Уточнён номер случая'},
+    'CaseIdentifier': {'create': 'Добавлен дополнительный номер',
+                       'lallemand_identifier_migrated': 'Уточнён дополнительный номер'},
+    'SafetyReport': {'update': 'Обновлено исходное сообщение', 'status_change': 'Изменён статус исходного сообщения'},
+    'E2BImportBatch': {'import_confirmed': 'Подтверждён импорт E2B', 'archive_enrichment': 'Добавлены сведения из архива E2B'},
+    'E2BTransmission': {'relink_version_history': 'Уточнена связь с версией сообщения'},
+    'IcsrFormDraft': {'create': 'Создан черновик формы', 'save': 'Сохранён черновик формы',
+                      'prepare': 'Форма отмечена как подготовленная', 'refresh': 'Форма обновлена из данных случая'},
+    'CaseClarification': {'create': 'Добавлен запрос уточнений', 'status_change': 'Изменён результат запроса'},
+    'FollowUp': {'create': 'Добавлено повторное сообщение', 'link': 'Сообщение связано с запросом',
+                 'unlink': 'Удалена связь сообщения с запросом'}
+} %}
+{% set entity_names = {'IcsrFormDraft': 'Форма ИСНР', 'CaseClarification': 'Запрос уточнений',
+                        'CaseIdentifier': 'Дополнительный номер', 'FollowUp': 'Повторное сообщение',
+                        'E2BImportBatch': 'Импорт E2B', 'E2BTransmission': 'Сообщение E2B'} %}
+{% set action_names = {'create': 'Добавление', 'update': 'Обновление', 'edit': 'Обновление'} %}
+<section class="surface icsr-card icsr-history-card" aria-labelledby="icsr-history-heading">
+    <div class="icsr-card-heading">
+        <h2 id="icsr-history-heading">История случая</h2>
+        {% if audit_pagination and audit_pagination.pages > 1 %}
+        <nav class="icsr-history-pages" aria-label="Страницы истории">
+            {% if audit_pagination.has_previous %}<a class="btn icsr-button btn-sm" href="/cases/{{ case.id }}?tab=history&amp;audit_page={{ audit_pagination.page - 1 }}">Новее</a>{% endif %}
+            <span class="icsr-caption">{{ audit_pagination.page }} из {{ audit_pagination.pages }}</span>
+            {% if audit_pagination.has_next %}<a class="btn icsr-button btn-sm" href="/cases/{{ case.id }}?tab=history&amp;audit_page={{ audit_pagination.page + 1 }}">Старее</a>{% endif %}
+        </nav>
+        {% endif %}
+    </div>
+    <div class="icsr-card-body">
+        {% for day, entries in audit_days %}
+        <section class="icsr-history-day">
+            <h3><time datetime="{{ day.isoformat() }}">{{ day.strftime('%d.%m.%Y') }}</time></h3>
+            <ol class="icsr-timeline">
+                {% for moment, entry in entries %}
+                {% set entity = entity_names.get(entry.entity_type, _(entry.entity_type)) %}
+                {% set action = action_names.get(entry.action, _(entry.action)) %}
+                <li class="icsr-history-event">
+                    <time datetime="{{ moment.isoformat() }}">{{ moment.strftime('%H:%M:%S') }}</time>
+                    <div class="icsr-history-event-content">
+                        <h4>{{ event_names.get(entry.entity_type, {}).get(entry.action, action ~ ' · ' ~ entity) }}</h4>
+                        {% if entry.field_name == 'workflow_status' and entry.old_value and entry.new_value %}
+                        <p class="icsr-history-change">{{ _(entry.old_value) }} → {{ _(entry.new_value) }}</p>
+                        {% endif %}
+                        {% if entry.user %}
+                        <p class="icsr-history-actor">{{ entry.user.full_name or entry.user.email }}</p>
+                        {% endif %}
+                        <details class="icsr-history-details">
+                            <summary>Подробности</summary>
+                            <dl class="icsr-history-values">
+                                <div><dt>Действие</dt><dd>{{ _(entry.action) }}</dd></div>
+                                <div><dt>Запись</dt><dd>{{ entity }}</dd></div>
+                                {% if entry.field_name %}<div><dt>Поле</dt><dd>{{ _(entry.field_name) }}</dd></div>{% endif %}
+                                {% if entry.user and entry.user.full_name and entry.user.email %}
+                                <div><dt>Пользователь</dt><dd>{{ entry.user.email }}</dd></div>
+                                {% endif %}
+                                {% if entry.old_value is not none or entry.new_value is not none %}
+                                <div class="icsr-history-before"><dt>Было</dt><dd>{{ entry.old_value or '—' }}</dd></div>
+                                <div><dt>Стало</dt><dd>{{ entry.new_value or '—' }}</dd></div>
+                                {% endif %}
+                                {% if entry.change_reason %}
+                                <div class="icsr-history-reason"><dt>Причина изменения</dt><dd>{{ entry.change_reason }}</dd></div>
+                                {% endif %}
+                            </dl>
+                        </details>
+                    </div>
+                </li>
+                {% endfor %}
+            </ol>
+        </section>
+        {% else %}
+        <p class="text-secondary mb-0">{{ _('No audit entries.') }}</p>
+        {% endfor %}
+    </div>
+</section>

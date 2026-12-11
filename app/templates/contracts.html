@@ -1,6 +1,11 @@
 {% extends "base.html" %}
+{% from "_psmf_source_table.html" import psmf_backlink %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% from "_immutable_documents.html" import immutable_documents_block with context %}
+{% from "_base_contract_options.html" import base_contract_options with context %}
+{% from "_contract_validity.html" import contract_validity with context %}
 {% block title %}{{ _('Contracts') }} - {{ _('PV System') }}{% endblock %}
+{% block body_class %}pv-contracts-page{% endblock %}
 
 {% macro product_badges(contract) -%}
     {% set contract_products = contract.linked_products %}
@@ -54,18 +59,8 @@
     </div>
 {%- endmacro %}
 
-{% macro base_contract_options(current_contract) -%}
-    <option value="">{{ _('Select base contract') }}</option>
-    {% for base_contract in base_contracts if not current_contract or base_contract.id != current_contract.id %}
-        {% set base_product_names = base_contract.linked_products|map(attribute='product_name')|join(', ') %}
-        <option value="{{ base_contract.id }}" data-partner-id="{{ base_contract.partner_id }}" data-product-ids="{{ base_contract.product_ids|join(',') }}" {% if current_contract and current_contract.parent_contract_id == base_contract.id %}selected{% endif %}>
-            {{ base_contract.contract_number }} - {{ base_contract.partner.partner_name if base_contract.partner else "" }}{% if base_product_names %} / {{ base_product_names }}{% endif %}
-        </option>
-    {% endfor %}
-{%- endmacro %}
-
 {% macro contract_actions(contract, prefix) -%}
-    <div class="d-flex flex-wrap gap-1">
+    <div class="d-flex gap-1">
         <button class="btn btn-outline-secondary btn-sm icon-button" type="button" data-bs-toggle="modal" data-bs-target="#{{ prefix }}-contract-products-{{ contract.id }}"><i data-lucide="list"></i><span>ЛП</span></button>
         <button class="btn btn-outline-secondary btn-sm icon-only" type="button" data-bs-toggle="collapse" data-bs-target="#{{ prefix }}-contract-view-{{ contract.id }}" title="{{ _('View') }}"><i data-lucide="eye"></i></button>
         {% if has_permission('edit') or has_permission('manage_reference_data') %}
@@ -81,7 +76,18 @@
     {{ linked_products_modal(contract, prefix) }}
 {%- endmacro %}
 
+{% macro short_contract_type(contract) -%}
+    {% set ru = request.state.lang == 'ru' %}
+    <span title="{{ _(contract.contract_type) }}">
+        {% if contract.contract_type == 'additional_agreement' %}{{ 'ДС' if ru else 'Addendum' }}
+        {% else %}{{ 'Договор' if ru else 'Agreement' }}{% endif %}
+    </span>
+{%- endmacro %}
+
 {% macro contract_detail(contract, prefix) -%}
+    {% if request.query_params.get('psmf') == '1' and contract.id == open_contract_id %}
+    <div class="mb-2">{{ psmf_backlink(contract.partner_id, 'Приложение Б-3') }}</div>
+    {% endif %}
     {% set contract_tariffs = accounting_tariffs_by_contract.get(contract.id, []) if accounting_tariffs_by_contract is defined else [] %}
     {% set contract_warnings = pv_contract_attention(contract, contract_tariffs) %}
     {% set contract_actions = pv_contract_next_actions(contract, contract_tariffs) %}
@@ -93,8 +99,22 @@
         <div class="col-md-3"><span class="text-secondary">{{ _('Base contract') }}</span><div>{{ contract.parent_contract.contract_number if contract.parent_contract else "" }}</div></div>
         <div class="col-md-3"><span class="text-secondary">{{ _('Contract number') }}</span><div>{{ contract.contract_number }}</div></div>
         <div class="col-md-3"><span class="text-secondary">{{ _('Contract date') }}</span><div>{{ contract.contract_date }}</div></div>
-        <div class="col-md-3"><span class="text-secondary">{{ _('Valid until') }}</span><div>{{ contract.valid_until }}</div></div>
+        <div class="col-md-3"><span class="text-secondary">{{ _('Valid until') }}</span><div>{{ contract.valid_until or _('No end date') }}</div></div>
         <div class="col-md-3"><span class="text-secondary">{{ _('Updated') }}</span><div>{{ contract.updated_at }}</div></div>
+        {% set content_kinds = contract.content_kinds|select('in', contract_content_labels)|list %}
+        {% if content_kinds %}
+        <div class="col-12">
+            <span class="text-secondary">{{ 'Содержание' if request.state.lang == 'ru' else 'Content' }}</span>
+            <div>{% for kind in content_kinds %}{{ contract_content_labels[kind] }}{{ ' · ' if not loop.last else '' }}{% endfor %}</div>
+            {% if contract.subject %}<div class="text-break">{{ contract.subject }}</div>{% endif %}
+        </div>
+        {% endif %}
+        {% if contract.financial_terms %}
+        <div class="col-12">
+            <span class="text-secondary">{{ _('Financial terms') }}</span>
+            <div class="contract-financial-terms">{{ contract.financial_terms }}</div>
+        </div>
+        {% endif %}
     </div>
     <div class="pv-card-grid mt-3">
         <div class="pv-related-card">
@@ -124,7 +144,7 @@
             <div class="pv-next-card">
                 <div class="pv-card-heading"><span>Следующее действие</span><i data-lucide="arrow-right-circle"></i></div>
                 <div class="pv-action-list">
-                    <div class="text-secondary small">После этого можно вернуться к остальным сведениям по договору.</div>
+                    <div class="text-secondary small" data-help-hint>После этого можно вернуться к остальным сведениям по договору.</div>
                     <a class="btn btn-primary btn-sm icon-button" href="{{ contract_primary_action.href }}"><i data-lucide="arrow-right"></i><span>{{ contract_primary_action.label }}</span></a>
                 </div>
             </div>
@@ -203,15 +223,10 @@
 
 {% macro contract_edit_form(contract, prefix) -%}
     {% if has_permission('edit') or has_permission('manage_reference_data') %}
-    <form class="row g-2 align-items-end" method="post" action="/contracts/{{ contract.id }}/edit">
+    <form class="row g-2 align-items-end" method="post" action="/contracts/{{ contract.id }}/edit" data-contract-edit>
         <input type="hidden" name="expected_version" value="{{ contract.version }}">
         <div class="col-md-3">
-            <label class="form-label">{{ _('Partner') }}</label>
-            <select class="form-select form-select-sm" name="partner_id" required>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if contract.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+            {{ partner_picker(partners, prefix ~ '-edit-contract-partner-' ~ contract.id, 'partner_id', _('Partner'), _('Select partner'), contract.partner_id, compact=true, required=true) }}
         </div>
         <div class="col-md-3">
             <label class="form-label">{{ _('Contract type') }}</label>
@@ -225,7 +240,7 @@
             <select class="form-select form-select-sm" name="parent_contract_id" data-parent-contract>
                 {{ base_contract_options(contract) }}
             </select>
-            <div class="form-text">{{ _('Choose the base contract only for an additional agreement.') }}</div>
+            <div class="form-text" data-help-hint>{{ _('Choose the base contract only for an additional agreement.') }}</div>
         </div>
         <div class="col-md-3">
             <label class="form-label">{{ _('Contract number') }}</label>
@@ -236,9 +251,8 @@
             <input class="form-control form-control-sm" type="date" name="contract_date" value="{{ contract.contract_date }}" required>
         </div>
         <div class="col-md-2">
-            <label class="form-label">{{ _('Valid until') }}</label>
-            <input class="form-control form-control-sm" type="date" name="valid_until" value="{{ contract.valid_until }}" required>
-            <div class="form-text">{{ _('Contract end date cannot be earlier than contract date.') }}</div>
+            {{ contract_validity(prefix ~ '-contract-until-' ~ contract.id, contract.valid_until, contract.valid_until is none, input_class='form-control form-control-sm') }}
+            <div class="form-text" data-help-hint>{{ _('Contract end date cannot be earlier than contract date.') }}</div>
         </div>
         <div class="col-md-2">
             <label class="form-check mb-2">
@@ -262,17 +276,17 @@
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <span class="fw-semibold">{{ contract.contract_number }}</span>
                     <span class="badge {% if contract.is_current %}text-bg-success{% else %}text-bg-secondary{% endif %}">{% if contract.is_current %}{{ _('Yes') }}{% else %}{{ _('No') }}{% endif %}</span>
-                    <span class="text-secondary small">{{ _(contract.contract_type) }}</span>
+                    <span class="text-secondary small">{{ short_contract_type(contract) }}</span>
                 </div>
-                <div class="small text-secondary">{{ contract.contract_date }} - {{ contract.valid_until }}</div>
-                <div class="mt-2">{{ product_badges(contract) }}</div>
+                <div class="small text-secondary">{{ contract.contract_date }} — {{ contract.valid_until or _('No end date') }}</div>
+                {% if contract.linked_products %}<div class="mt-1">{{ product_badges(contract) }}</div>{% endif %}
             </div>
         </div>
         <div class="contract-tree-actions">
             {{ contract_actions(contract, prefix) }}
         </div>
     </div>
-    <div class="collapse contract-inline-panel" id="{{ prefix }}-contract-view-{{ contract.id }}">
+    <div class="collapse contract-inline-panel{% if contract.id == open_contract_id %} show{% endif %}" id="{{ prefix }}-contract-view-{{ contract.id }}">
         {{ contract_detail(contract, prefix) }}
     </div>
     {% if has_permission('edit') or has_permission('manage_reference_data') %}
@@ -283,104 +297,64 @@
 {%- endmacro %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <div>
-        <h1 class="h3 mb-1">{{ _('Contracts') }}</h1>
+{% set ru = request.state.lang == 'ru' %}
+{% set can_import = has_permission('view') or has_permission('manage_reference_data') %}
+{% set can_add = has_permission('create') or has_permission('manage_reference_data') %}
+<link rel="stylesheet" href="{{ url_for('static', path='contracts_workspace.css') }}?v=4">
+<header class="contracts-header">
+    <div class="d-flex flex-wrap align-items-baseline gap-2">
+        <h1 class="h4 mb-0" id="contracts-heading">{{ _('PV agreements') }}</h1>
         <div class="text-secondary small">{{ contracts|length }} {{ _('records') }}</div>
     </div>
-</div>
+    <div class="d-flex flex-wrap gap-2">
+        {% if can_import %}
+        <button class="btn btn-outline-secondary btn-sm icon-button" type="button" data-bs-toggle="modal" data-bs-target="#contract-import">
+            <i data-lucide="upload"></i><span>{{ 'Импорт' if ru else 'Import' }}</span>
+        </button>
+        {% endif %}
+        {% if can_add %}
+        <a class="btn btn-primary btn-sm icon-button" href="/contracts/new{% if filters.partner_id %}?partner_id={{ filters.partner_id|urlencode }}{% endif %}" target="_blank" rel="noopener">
+            <i data-lucide="plus"></i><span>{{ 'Добавить договор или ДС' if ru else 'Add agreement or addendum' }}</span>
+        </a>
+        {% endif %}
+    </div>
+</header>
 
 {% if message %}
-<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>
+<div class="alert alert-success py-2 mb-0" role="status">{{ _(message) }}</div>
 {% endif %}
 {% if error %}
-<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>
+<div class="alert alert-danger py-2 mb-0" role="alert">{{ _(error) }}</div>
 {% endif %}
 {% if validation %}
-<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>
+<div class="alert alert-warning py-2 mb-0" role="alert">{{ _(validation) }}</div>
 {% endif %}
 
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Search') }}</h2>
-    <form class="row g-3 align-items-end" method="get" action="/contracts" data-search-form>
-        <div class="col-md-4">
-            <label class="form-label">{{ _('Search') }}</label>
-            <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('Contract number') }} or {{ _('Product') }}">
+<div class="contracts-register">
+<section class="surface contracts-search">
+    <form class="row g-2 align-items-end" method="get" action="/contracts" role="search" aria-label="{{ _('Search') }}">
+        <div class="col">
+            <label class="form-label" for="contract-search">{{ _('Search') }}</label>
+            <input class="form-control form-control-sm" id="contract-search" name="search" value="{{ filters.search }}" placeholder="{{ 'Номер, препарат или предмет' if ru else 'Number, medicine or subject' }}">
         </div>
-        <div class="col-md-4">
-            <label class="form-label">{{ _('Partner') }}</label>
-            <select class="form-select" name="partner_id" data-search-partner>
-                <option value="">{{ _('All') }}</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+        <div class="col">
+            {{ partner_picker(partners, 'contract-search-partner', 'partner_id', _('Partner'), _('All'), filters.partner_id, compact=true, remember=true) }}
         </div>
-        <div class="col-md-4 d-flex gap-2">
-            <button class="btn btn-primary icon-button" type="submit"><i data-lucide="search"></i><span>{{ _('Search') }}</span></button>
-            <a class="btn btn-outline-secondary icon-button" href="/contracts"><i data-lucide="x"></i><span>{{ _('Clear search') }}</span></a>
+        <div class="col-auto d-flex gap-2">
+            <button class="btn btn-primary btn-sm icon-button" type="submit" title="{{ _('Search') }}" aria-label="{{ _('Search') }}"><i data-lucide="search"></i><span class="d-none d-sm-inline">{{ _('Search') }}</span></button>
+            <a class="btn btn-outline-secondary btn-sm icon-only" href="/contracts" title="{{ _('Clear search') }}" aria-label="{{ _('Clear search') }}"><i data-lucide="x"></i></a>
         </div>
     </form>
 </section>
-
-{% if has_permission('create') or has_permission('manage_reference_data') %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Add Contract') }}</h2>
-    <form class="row g-3" method="post" action="/contracts" data-add-contract-form>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Partner') }}</label>
-            <select class="form-select" name="partner_id" required data-add-partner>
-                <option value="" disabled {% if not filters.partner_id %}selected{% endif %}>{{ _('Select partner') }}</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Contract type') }}</label>
-            <select class="form-select" name="contract_type" data-contract-type>
-                <option value="pharmacovigilance_agreement" selected>{{ _('pharmacovigilance_agreement') }}</option>
-                <option value="additional_agreement">{{ _('additional_agreement') }}</option>
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Base contract') }}</label>
-            <select class="form-select" name="parent_contract_id" data-parent-contract>
-                {{ base_contract_options(None) }}
-            </select>
-            <div class="form-text">{{ _('Choose the base contract only for an additional agreement.') }}</div>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">{{ _('Contract number') }}</label>
-            <input class="form-control" name="contract_number" placeholder="PV-2026-001" required>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Contract date') }}</label>
-            <input class="form-control" type="date" name="contract_date" required>
-        </div>
-        <div class="col-md-2">
-            <label class="form-label">{{ _('Valid until') }}</label>
-            <input class="form-control" type="date" name="valid_until" required>
-            <div class="form-text">{{ _('Contract end date cannot be earlier than contract date.') }}</div>
-        </div>
-        <div class="col-md-2 d-flex align-items-end">
-            <button class="btn btn-primary w-100 icon-button" type="submit" {% if not partners %}disabled{% endif %}><i data-lucide="plus"></i><span>{{ _('Add contract') }}</span></button>
-        </div>
-    </form>
-</section>
-{% endif %}
 
 {% if selected_partner %}
-<section class="surface mb-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-        <div>
-            <h2 class="h6 section-title mb-1">Договоры и дополнительные соглашения выбранного партнера</h2>
-            <div class="fw-semibold">{{ selected_partner.partner_name }}</div>
-        </div>
-        <a class="btn btn-outline-secondary btn-sm icon-button" href="/partners/{{ selected_partner.id }}"><i data-lucide="external-link"></i><span>{{ _('View') }}</span></a>
+<section class="surface contracts-results">
+    <div class="d-flex justify-content-between align-items-start gap-2">
+        <h2 class="h6 mb-0 text-break" id="partner-contracts-heading">{{ selected_partner.partner_name }}</h2>
+        <a class="btn btn-outline-secondary btn-sm icon-only flex-shrink-0" href="/partners/{{ selected_partner.id }}" title="{{ _('Partner') }}" aria-label="{{ _('Partner') }}"><i data-lucide="external-link"></i></a>
     </div>
     {% if selected_contract_tree %}
-    <div class="contract-tree">
+    <div class="contract-tree contracts-scroll" tabindex="0" role="region" aria-labelledby="partner-contracts-heading">
         {% for item in selected_contract_tree %}
             {% if item.contract %}
                 <div class="contract-tree-group">
@@ -409,31 +383,30 @@
     <div class="empty-state text-secondary"><i data-lucide="search"></i><span>{{ _('No records match the filters.') }}</span></div>
     {% endif %}
 </section>
-{% endif %}
-
-{% if not selected_partner %}
-<section class="surface">
-    <div class="table-responsive">
-        <table class="table table-hover align-middle">
+{% else %}
+<section class="surface contracts-results">
+    <div class="table-responsive contracts-scroll" tabindex="0" role="region" aria-labelledby="contracts-heading">
+        <table class="table table-sm table-hover align-middle mb-0">
             <thead>
             <tr>
-                <th>{{ _('Partner') }}</th>
-                <th>{{ _('Products') }}</th>
-                <th>{{ _('Contract type') }}</th>
-                <th>{{ _('Base contract') }}</th>
                 <th>{{ _('Contract number') }}</th>
+                <th>{{ _('Partner') }}</th>
+                <th>{{ _('Contract type') }}</th>
+                <th>{{ 'ЛП' if ru else _('Products') }}</th>
+                <th>{{ _('Base contract') }}</th>
                 <th>{{ _('Contract date') }}</th>
                 <th>{{ _('Valid until') }}</th>
-                <th>{{ _('Valid now?') }}</th>
+                <th title="{{ _('Valid now?') }}">{{ _('Status') }}</th>
                 <th>{{ _('Actions') }}</th>
             </tr>
             </thead>
             <tbody>
             {% for contract in contracts %}
             <tr>
+                <td class="fw-medium text-break">{{ contract.contract_number }}</td>
                 <td>{{ contract.partner.partner_name if contract.partner else "" }}</td>
+                <td>{{ short_contract_type(contract) }}</td>
                 <td>{{ product_badges(contract) }}</td>
-                <td>{{ _(contract.contract_type) }}</td>
                 <td>
                     {% if contract.parent_contract %}
                     <span class="fw-medium">{{ contract.parent_contract.contract_number }}</span>
@@ -443,9 +416,8 @@
                     <span class="text-secondary">-</span>
                     {% endif %}
                 </td>
-                <td class="fw-medium">{{ contract.contract_number }}</td>
-                <td>{{ contract.contract_date }}</td>
-                <td>{{ contract.valid_until }}</td>
+                <td class="text-nowrap">{{ contract.contract_date }}</td>
+                <td class="text-nowrap">{{ contract.valid_until or _('No end date') }}</td>
                 <td>
                     {% if contract.is_current %}
                     <span class="badge text-bg-success">{{ _('Yes') }}</span>
@@ -471,45 +443,25 @@
     </div>
 </section>
 {% endif %}
-<script>
-    document.querySelectorAll("form").forEach((form) => {
-        const typeSelect = form.querySelector("[data-contract-type]");
-        const parentSelect = form.querySelector("[data-parent-contract]");
-        const partnerSelect = form.querySelector('[name="partner_id"]');
-        if (!typeSelect || !parentSelect || !partnerSelect) {
-            return;
-        }
+</div>
 
-        function syncParentContract() {
-            const isAdditional = typeSelect.value === "additional_agreement";
-            parentSelect.disabled = !isAdditional;
-            if (!isAdditional) {
-                parentSelect.value = "";
-                return;
-            }
-            const option = parentSelect.selectedOptions[0];
-            if (!option || !option.value) {
-                return;
-            }
-            partnerSelect.value = option.dataset.partnerId || partnerSelect.value;
-        }
-
-        typeSelect.addEventListener("change", syncParentContract);
-        parentSelect.addEventListener("change", syncParentContract);
-        syncParentContract();
-    });
-
-    const searchPartner = document.querySelector("[data-search-partner]");
-    const addPartner = document.querySelector("[data-add-partner]");
-    function clearDifferentPartner(source, target) {
-        if (!source || !target || !source.value || !target.value || source.value === target.value) {
-            return;
-        }
-        target.value = "";
-    }
-    if (searchPartner && addPartner) {
-        searchPartner.addEventListener("change", () => clearDifferentPartner(searchPartner, addPartner));
-        addPartner.addEventListener("change", () => clearDifferentPartner(addPartner, searchPartner));
-    }
-</script>
+{% if can_import %}
+<div class="modal fade" id="contract-import" tabindex="-1" aria-labelledby="contract-import-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <section class="modal-content" aria-labelledby="contract-import-title">
+            <div class="modal-header">
+                <h2 class="h5 modal-title" id="contract-import-title">{{ 'Импорт договоров' if ru else 'Import agreements' }}</h2>
+                <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="{{ _('Close') }}"></button>
+            </div>
+            <div class="modal-body">
+                {% with show_gpt_package = true %}
+                    {% include "_contract_import_upload.html" %}
+                {% endwith %}
+            </div>
+        </section>
+    </div>
+</div>
+{% endif %}
+<script defer src="{{ url_for('static', path='contract_validity.js') }}"></script>
+<script defer src="{{ url_for('static', path='contracts_workspace.js') }}?v=20261205-archive"></script>
 {% endblock %}

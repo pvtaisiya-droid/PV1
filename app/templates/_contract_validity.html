@@ -1,0 +1,12 @@
+{% macro contract_validity(field_id, valid_until, is_indefinite=false, required=true, input_class='form-control') %}
+<div data-contract-validity>
+    <label class="form-label" for="{{ field_id }}">{{ _('Valid until') }}</label>
+    <input class="{{ input_class }}" type="date" id="{{ field_id }}" name="valid_until" value="{{ valid_until or '' }}"
+           data-contract-end-date{% if required %} data-end-date-required{% endif %}{% if is_indefinite %} disabled{% elif required %} required{% endif %}>
+    <label class="form-check mt-2 mb-0">
+        <input class="form-check-input" type="checkbox" name="is_indefinite" value="true"
+               data-contract-indefinite{% if is_indefinite %} checked{% endif %}>
+        <span class="form-check-label">{{ _('Indefinite') }}</span>
+    </label>
+</div>
+{% endmacro %}

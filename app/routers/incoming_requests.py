@@ -2,7 +2,7 @@ from app.concurrency import snapshot_token, protect_snapshot, ONBOARDING_INPUTS
 from datetime import date
 
 from fastapi import Query, APIRouter, Depends, Form, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from pydantic import PositiveInt, TypeAdapter, ValidationError
 from app.concurrency import require_version
@@ -11,12 +11,15 @@ from app import crud, schemas
 from app.ai.incoming_requests import analyze_incoming_request_draft
 from app.auth import require_any_permission, require_permission
 from app.database import get_db
+from app.duplicates import DuplicateMessageError
 from app.templating import templates
 from app.ui_helpers import active_filters, contains_search, redirect_with_message
+from app.message_journal import JournalFilters, journal_filters
+from app.routers.journals import journal_download
+from app.routers.message_intake import form_data, message_duplicate_review
 
 
 router = APIRouter()
-XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 INCOMING_REQUEST_STATUSES = [
     "new",
@@ -86,17 +89,11 @@ def incoming_requests_page(
     dependencies=[Depends(require_permission("export"))],
 )
 def export_incoming_requests_csv(
+    filters: JournalFilters = Depends(journal_filters),
     dosage_form_language: str = "ru",
     db: Session = Depends(get_db),
 ):
-    return Response(
-        crud.export_incoming_requests_csv(
-            db,
-            dosage_form_language=dosage_form_language,
-        ),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=safety_message_journal.csv"},
-    )
+    return journal_download(db, filters, "csv", dosage_form_language)
 
 
 @router.get(
@@ -104,17 +101,11 @@ def export_incoming_requests_csv(
     dependencies=[Depends(require_permission("export"))],
 )
 def export_incoming_requests_xlsx(
+    filters: JournalFilters = Depends(journal_filters),
     dosage_form_language: str = "ru",
     db: Session = Depends(get_db),
 ):
-    return Response(
-        crud.export_incoming_requests_xlsx(
-            db,
-            dosage_form_language=dosage_form_language,
-        ),
-        media_type=XLSX_MEDIA_TYPE,
-        headers={"Content-Disposition": "attachment; filename=safety_message_journal.xlsx"},
-    )
+    return journal_download(db, filters, "xlsx", dosage_form_language)
 
 
 @router.get("/gpt-analysis", response_class=HTMLResponse)
@@ -154,6 +145,7 @@ def analyze_gpt_analysis_form(
     dependencies=[Depends(require_any_permission("create", "edit"))],
 )
 def confirm_gpt_analysis_form(
+    request: Request,
     source_text: str = Form(...),
     request_type: str | None = Form(None),
     partner_id: str | None = Form(None),
@@ -169,38 +161,44 @@ def confirm_gpt_analysis_form(
     recommended_next_action: str | None = Form(None),
     validity_assessment: str | None = Form(None),
     gpt_json_output: str | None = Form(None),
+    allow_duplicate_message: bool = Form(False),
+    form=Depends(form_data),
     db: Session = Depends(get_db),
 ):
     if not source_text.strip():
         return redirect_with_message("/gpt-analysis", validation="Source text is required.")
     selected_product_ids = normalized_product_ids(product_id, product_ids)
-    report = crud.create_safety_report(
-        db,
-        schemas.SafetyReportCreate(
-            source_type="gpt_analysis",
-            message_direction="needs_review",
-            partner_id=partner_id or None,
-            product_ids=selected_product_ids,
-            raw_subject=gpt_analysis_subject(request_type, possible_icsr),
-            raw_text=gpt_analysis_raw_text(
-                source_text=source_text,
-                request_type=request_type,
-                product_ids=", ".join(selected_product_ids),
-                active_substance=active_substance,
-                possible_icsr=possible_icsr,
-                patient_information=patient_information,
-                adverse_event=adverse_event,
-                seriousness=seriousness,
-                seriousness_criteria=seriousness_criteria,
-                missing_information=missing_information,
-                recommended_next_action=recommended_next_action,
-                validity_assessment=validity_assessment,
-                gpt_json_output=gpt_json_output,
-            ),
-            triage_status="new",
-            triage_comment=validity_assessment,
+    payload = schemas.SafetyReportCreate(
+        source_type="gpt_analysis",
+        message_direction="needs_review",
+        partner_id=partner_id or None,
+        product_ids=selected_product_ids,
+        raw_subject=gpt_analysis_subject(request_type, possible_icsr),
+        original_text=source_text,
+        raw_text=gpt_analysis_raw_text(
+            source_text=source_text,
+            request_type=request_type,
+            product_ids=", ".join(selected_product_ids),
+            active_substance=active_substance,
+            possible_icsr=possible_icsr,
+            patient_information=patient_information,
+            adverse_event=adverse_event,
+            seriousness=seriousness,
+            seriousness_criteria=seriousness_criteria,
+            missing_information=missing_information,
+            recommended_next_action=recommended_next_action,
+            validity_assessment=validity_assessment,
+            gpt_json_output=gpt_json_output,
         ),
+        triage_status="new",
+        triage_comment=validity_assessment,
+        allow_duplicate_message=allow_duplicate_message,
     )
+    try:
+        report = crud.create_safety_report(db, payload)
+    except DuplicateMessageError as exc:
+        db.rollback()
+        return message_duplicate_review(request, form, exc, back_url="/gpt-analysis")
     return redirect_with_message(f"/safety-reports/{report.id}", message="Safety report saved.")
 
 
@@ -255,6 +253,8 @@ def register_incoming_request_form(
     seriousness: str | None = Form(None),
     missing_information: str | None = Form(None),
     status_value: str = Form("new"),
+    allow_duplicate_message: bool = Form(False),
+    form=Depends(form_data),
     db: Session = Depends(get_db),
 ):
     if not source_text.strip():
@@ -293,7 +293,11 @@ def register_incoming_request_form(
             status=status_value,
             ),
             created_by_user_id=current_user.id if current_user else None,
+            allow_duplicate_message=allow_duplicate_message,
         )
+    except DuplicateMessageError as exc:
+        db.rollback()
+        return message_duplicate_review(request, form, exc, back_url="/incoming-requests#safety-message-intake")
     except ValueError as exc:
         return redirect_with_message("/incoming-requests", validation=str(exc))
     return redirect_with_message("/incoming-requests", message="Safety message saved.")
@@ -355,6 +359,8 @@ def confirm_incoming_request_form(
     validity_assessment: str | None = Form(None),
     gpt_json_output: str | None = Form(None),
     status_value: str = Form("confirmed"),
+    allow_duplicate_message: bool = Form(False),
+    form=Depends(form_data),
     db: Session = Depends(get_db),
 ):
     if not source_text.strip():
@@ -390,7 +396,11 @@ def confirm_incoming_request_form(
             status=status_value,
             ),
             created_by_user_id=current_user.id if current_user else None,
+            allow_duplicate_message=allow_duplicate_message,
         )
+    except DuplicateMessageError as exc:
+        db.rollback()
+        return message_duplicate_review(request, form, exc, back_url="/incoming-requests#gpt-analysis")
     except ValueError as exc:
         return redirect_with_message("/incoming-requests", validation=str(exc))
     return redirect_with_message("/incoming-requests", message="Safety message saved.")

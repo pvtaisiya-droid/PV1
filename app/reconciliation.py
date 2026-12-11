@@ -155,8 +155,7 @@ def products_for_partner(db: Session, partner_id: str) -> list[Product]:
         .filter(
             Contract.is_deleted.is_(False),
             Contract.partner_id == partner_id,
-            Contract.contract_date <= today,
-            Contract.valid_until >= today,
+            Contract.covers_date(today),
         )
         .all()
         if row[0]
@@ -168,8 +167,7 @@ def products_for_partner(db: Session, partner_id: str) -> list[Product]:
         .filter(
             Contract.is_deleted.is_(False),
             Contract.partner_id == partner_id,
-            Contract.contract_date <= today,
-            Contract.valid_until >= today,
+            Contract.covers_date(today),
             ContractProduct.is_deleted.is_(False),
         )
         .all()

@@ -1,0 +1,73 @@
+{% from "_dra_select.html" import partner_picker with context %}
+{% macro navigation(tabs) %}
+{% if tabs %}
+<nav class="workflow-tabs" aria-label="Разделы">
+    {% for label, href, active in tabs %}
+    <a href="{{ href }}"{% if active %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+</nav>
+{% endif %}
+{% endmacro %}
+
+{% macro action_links(links) %}
+{% for label, href, primary in links %}
+<a class="btn btn-sm {{ 'btn-primary' if primary else 'btn-outline-secondary' }}" href="{{ href }}">{{ label }}</a>
+{% endfor %}
+{% endmacro %}
+
+{% macro fields(group, values, files, prefix, readonly=false, remember=false) %}
+<div class="workflow-fields">
+{% for field in group %}
+{% set value = values.get(field.name) %}
+{% if field.partners is not none and not readonly %}
+{{ partner_picker(field.partners, prefix ~ '-' ~ field.name, field.name, field.label, 'Выберите', value,
+                  compact=true, required=field.required, remember=remember) }}
+{% else %}
+<label class="{{ 'workflow-wide' if field.kind == 'textarea' or field.kind == 'file' else '' }}" for="{{ prefix }}-{{ field.name }}">
+    <span>{{ field.label }}</span>
+    {% if readonly and field.kind == 'url' and value and (value|lower).startswith(('https://', 'http://')) %}
+    <a class="workflow-value" href="{{ value }}">{{ value }}</a>
+    {% elif readonly and field.kind != 'file' %}
+    <span class="workflow-value">{{ dict(field.choices).get(value, value or '—') if field.kind == 'select' else value or '—' }}</span>
+    {% elif field.kind == 'select' %}
+    <select class="form-select form-select-sm" id="{{ prefix }}-{{ field.name }}" name="{{ field.name }}"{% if field.required %} required{% endif %}>
+        <option value="">Выберите</option>
+        {% for key, label in field.choices %}
+        <option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+    </select>
+    {% elif field.kind == 'textarea' %}
+    <textarea class="form-control form-control-sm" id="{{ prefix }}-{{ field.name }}" name="{{ field.name }}" rows="3" maxlength="{{ field.limit }}"{% if field.required %} required{% endif %}>{{ value or '' }}</textarea>
+    {% elif field.kind == 'file' %}
+    {% set file = files.get(field.name) %}
+    {% if file %}<a class="d-block" href="{{ file[1] }}">{{ file[0] }}</a>{% elif readonly %}<span class="workflow-value">—</span>{% endif %}
+    {% if not readonly %}<input type="file" class="form-control form-control-sm" id="{{ prefix }}-{{ field.name }}" name="{{ field.name }}"{% if field.required and not file %} required{% endif %}>{% endif %}
+    {% else %}
+    <input class="form-control form-control-sm" type="{{ field.kind }}" id="{{ prefix }}-{{ field.name }}" name="{{ field.name }}" value="{{ value or '' }}"{% if field.kind in ['text', 'url', 'search'] %} maxlength="{{ field.limit }}"{% endif %}{% if field.required %} required{% endif %}>
+    {% endif %}
+</label>
+{% endif %}
+{% endfor %}
+</div>
+{% endmacro %}
+
+{% macro table_list(table) %}
+<section class="workflow-panel">
+    <header class="workflow-panel-head">
+        <h2>{{ table.title }}</h2>
+        {% if table.actions %}<div class="workflow-actions">{{ action_links(table.actions) }}</div>{% endif %}
+    </header>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead><tr>{% for label in table.columns %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+            <tbody>
+            {% for row in table.entries %}
+            <tr>{% for cell in row %}<td>{% if cell is string or cell is number %}{{ cell }}{% elif cell %}<a href="{{ cell[1] }}">{{ cell[0] }}</a>{% else %}—{% endif %}</td>{% endfor %}</tr>
+            {% else %}
+            <tr><td colspan="{{ table.columns|length }}" class="workflow-empty">{{ table.empty or 'Записей пока нет' }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endmacro %}

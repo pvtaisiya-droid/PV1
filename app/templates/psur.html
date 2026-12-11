@@ -24,26 +24,32 @@
         <span>{{ _('Total planned reports') }}</span>
         <strong>{{ stats.total_planned_reports }}</strong>
     </a>
-    <a class="metric-card" href="/psur?status_filter=Data+Collection">
+    <a class="metric-card" href="/psur/legacy?status_filter=Data+Collection">
         <span>{{ _('Reports in progress') }}</span>
         <strong>{{ stats.reports_in_progress }}</strong>
     </a>
-    <a class="metric-card" href="/psur?status_filter=Under+Review">
+    <a class="metric-card" href="/psur/legacy?status_filter=Under+Review">
         <span>{{ _('Reports under review') }}</span>
         <strong>{{ stats.reports_under_review }}</strong>
     </a>
-    <a class="metric-card" href="/psur?status_filter=Approved">
+    <a class="metric-card" href="/psur/legacy?status_filter=Approved">
         <span>{{ _('Approved reports') }}</span>
         <strong>{{ stats.approved_reports }}</strong>
     </a>
-    <a class="metric-card" href="/psur?status_filter=Submitted">
+    <a class="metric-card" href="/psur/legacy?status_filter=Submitted">
         <span>{{ _('Submitted reports') }}</span>
         <strong>{{ stats.submitted_reports }}</strong>
     </a>
-    <a class="metric-card danger" href="/psur?overdue_only=true">
-        <span>{{ _('Overdue reports') }}</span>
+    <a class="metric-card danger" href="/psur/legacy?overdue_only=true">
+        <span>Просрочки подачи</span>
         <strong>{{ stats.overdue_reports }}</strong>
     </a>
+    {% if report_stages is defined %}
+    <a class="metric-card danger" href="/psur/legacy?overdue_internal=true">
+        <span>Просрочки внутренних работ</span>
+        <strong>{{ stats.overdue_internal }}</strong>
+    </a>
+    {% endif %}
     <a class="metric-card warning" href="/psur">
         <span>{{ _('Upcoming DLP') }}</span>
         <strong>{{ stats.upcoming_dlp }}</strong>
@@ -60,7 +66,7 @@
 
 <section class="surface mb-4">
     <h2 class="h6 section-title">{{ _('Filters') }}</h2>
-    <form class="row g-2 align-items-end" method="get" action="/psur">
+    <form class="row g-2 align-items-end" method="get" action="/psur/legacy">
         <div class="col-md-3">
             <label class="form-label">{{ _('Search') }}</label>
             <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('Substance') }} / {{ _('Product') }} / {{ _('User') }}">
@@ -87,9 +93,15 @@
             <label class="form-label">{{ _('Status') }}</label>
             <select class="form-select" name="status_filter">
                 <option value="">{{ _('All') }}</option>
+                {% if public_status_options is defined %}
+                {% for status, label in public_status_options.items() %}
+                <option value="{{ status }}" {% if filters.status_filter|lower == status %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+                {% else %}
                 {% for status in psur_status_options %}
                 <option value="{{ status }}" {% if filters.status_filter == status %}selected{% endif %}>{{ _(status) }}</option>
                 {% endfor %}
+                {% endif %}
             </select>
         </div>
         <div class="col-md-2">
@@ -103,7 +115,7 @@
         </div>
         <div class="col-md-1 d-flex gap-2">
             <button class="btn btn-primary icon-only" type="submit" title="{{ _('Search') }}"><i data-lucide="search"></i></button>
-            <a class="btn btn-outline-secondary icon-only" href="/psur" title="{{ _('Cancel') }}"><i data-lucide="x"></i></a>
+            <a class="btn btn-outline-secondary icon-only" href="/psur/legacy" title="{{ _('Cancel') }}"><i data-lucide="x"></i></a>
         </div>
         <div class="col-md-2">
             <label class="form-label">{{ _('Period from') }}</label>
@@ -235,7 +247,7 @@
                 <td>{{ plan.reporting_period_start }} - {{ plan.reporting_period_end }}</td>
                 <td>{{ plan.data_lock_point }}</td>
                 <td class="{% if is_overdue %}text-danger fw-semibold{% endif %}">{{ plan.due_date_submission or "" }}</td>
-                <td><span class="status-pill">{{ _(plan.status) }}</span></td>
+                <td><span class="status-pill">{{ stage_label(report_stages[plan.id]) if report_stages is defined else _(plan.status) }}</span></td>
                 <td>{{ plan.responsible_user.full_name if plan.responsible_user else "" }}</td>
                 <td>
                     <div class="d-flex flex-wrap justify-content-end gap-1">
@@ -244,10 +256,8 @@
                         <a class="btn btn-outline-secondary btn-sm icon-only" href="/api/psur/{{ plan.id }}/summary.rtf" title="{{ _('Export summary') }}"><i data-lucide="download"></i></a>
                         {% endif %}
                         {% if has_permission('soft_delete') %}
-                        <form method="post" action="/psur/{{ plan.id }}/delete">
-                            <input type="hidden" name="expected_version" value="{{ plan.version }}">
-                            <button class="btn btn-outline-danger btn-sm icon-only" type="submit" title="{{ _('Delete') }}"><i data-lucide="trash-2"></i></button>
-                        </form>
+                        {% set report = workspace_reports.get(plan.id) %}
+                        <a class="btn btn-outline-danger btn-sm icon-only" href="{% if report %}/psur/reports/{{ report.number }}{% else %}/psur/{{ plan.id }}{% endif %}?delete=1#psur-delete" title="{{ _('Delete') }}" aria-label="{{ _('Delete') }}"><i data-lucide="trash-2"></i></a>
                         {% endif %}
                     </div>
                 </td>

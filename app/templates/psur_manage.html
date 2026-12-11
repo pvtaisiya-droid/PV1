@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% from "_psur_card.html" import card_header %}
+{% set base = '/psur/reports/' ~ report.number %}
+{% block title %}{{ report_label(report) }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/psur_workspace.css?v=3">
+<div class="psur-workspace">
+{{ card_header(report, holder, inn, day, period, stage, report_label, 'filings', suggested_number) }}
+{% include "_psur_messages.html" %}
+{% macro filing_form(filing=none) %}
+{% set item = filing.submission if filing else none %}
+{% set choices = filing_file_choices(report, filing.version if filing else report.latest, filing) %}
+<form method="post" enctype="multipart/form-data" action="{{ base }}/filings" class="row g-2 mt-1">
+    {% include "_psur_tokens.html" %}
+    <input type="hidden" name="request_key" value="{{ new_key() }}">
+    {% if item %}
+    <input type="hidden" name="submission_id" value="{{ item.id }}">
+    <input type="hidden" name="expected_submission_version" value="{{ item.version }}">
+    {% endif %}
+    <label class="col-md-3">Версия <select class="form-select form-select-sm" name="version_number" {{ 'required' if not item and report.latest }}>
+        {% if filing and not filing.version %}<option value="">Версия не установлена</option>{% elif not report.latest %}<option value="">Первая версия</option>{% endif %}
+        {% for version in report.versions if (item and (version.document or version == filing.version)) or (not item and version == report.latest) %}
+        {% if not filing or not filing.version or filing.version == version %}
+        <option value="{{ version.number }}" {{ 'selected' if filing and filing.version == version }}>Версия {{ version.number }}</option>
+        {% endif %}
+        {% endfor %}
+    </select></label>
+    <label class="col-md-3">Дата подачи <input class="form-control form-control-sm" name="filing_date" type="date" required value="{{ filing.filing_date if filing else '' }}"></label>
+    <label class="col-md-3">Состояние доставки <select class="form-select form-select-sm" name="delivery">
+        {% for value, label in deliveries.items() %}<option value="{{ value }}" {{ 'selected' if item and item.submission_status == value }}>{{ label }}</option>{% endfor %}
+    </select></label>
+    <label class="col-md-3">№ отчёта в АИС <input class="form-control form-control-sm" name="ais_number" maxlength="50" value="{{ filing.ais_number or '' if item else '' }}"></label>
+    <label class="col-md-3">№ уведомления <input class="form-control form-control-sm" name="acknowledgement_code" maxlength="100" value="{{ item.acknowledgement_code or '' if item else '' }}"></label>
+    {% if choices or has_permission('upload') %}
+    <fieldset class="col-12">
+        <legend class="form-label mb-1">Финальные файлы ПООБ</legend>
+        {% if filing %}<p class="small text-secondary mb-2">При изменении комплекта выберите все файлы, которые должны быть в подаче.</p>{% endif %}
+        {% if choices %}
+        <div class="small mb-1">Выбрать из прикреплённых</div>
+        {% for document in choices %}
+        <label class="form-check">
+            <input class="form-check-input" type="checkbox" name="report_document_ids" value="{{ document.id }}">
+            <span class="form-check-label text-break">{{ document.file_name }} · {{ day(document.uploaded_at) }}</span>
+        </label>
+        {% endfor %}
+        {% endif %}
+        {% if has_permission('upload') %}
+        <label class="d-block mt-2">Прикрепить файлы Word или PDF
+            <input class="form-control form-control-sm" name="final_report" type="file" accept=".doc,.docx,.pdf" multiple{% if not item and not choices %} required{% endif %}>
+        </label>
+        {% endif %}
+    </fieldset>
+    {% endif %}
+    {% if has_permission('upload') %}
+    <label class="col-md-5">Письмо-подтверждение РЗН <input class="form-control form-control-sm" name="receipt" type="file">
+        <small class="d-block">При указании номера уведомления он станет именем файла.</small>
+    </label>
+    {% endif %}
+    {% if item %}<label class="col-md-4">Причина исправления <input class="form-control form-control-sm" name="reason" maxlength="1000" required></label>{% endif %}
+    <div class="col-12"><button class="btn btn-primary btn-sm">{{ 'Сохранить исправление' if item else 'Зарегистрировать подачу' }}</button></div>
+</form>
+{% endmacro %}
+<section class="surface mb-3" id="filings">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h2 class="h5 mb-0">Подачи</h2>
+        <a class="btn btn-outline-secondary btn-sm" href="/submissions">Общий журнал подач</a>
+    </div>
+    {% for filing in report.filings %}
+    <article class="border-top py-2" id="filing-{{ filing.submission_id }}">
+        <div>{{ day(filing.filing_date) }} · {{ 'Версия ' ~ filing.version.number if filing.version else 'Версия не установлена' }} · {{ deliveries.get(filing.submission.submission_status, filing.submission.submission_status) }}</div>
+        <div class="text-secondary small">АИС {{ filing.ais_number or '—' }} · Уведомление {{ filing.submission.acknowledgement_code or '—' }}</div>
+        <div class="text-secondary small">{{ day(filing.submission.created_at) }} · {{ filing.submission.submitted_by.full_name if filing.submission.submitted_by else 'Автор не указан' }}</div>
+        {% set files = filing.report_documents|rejectattr('is_deleted')|list %}
+        {% if files %}
+        <div>Файлы подачи</div>
+        <ul class="mb-1">
+            {% for document in files %}
+            <li><a class="text-break" href="{{ base }}/filings/{{ filing.submission_id }}/files/{{ document.id }}">{{ document.file_name }}</a></li>
+            {% endfor %}
+        </ul>
+        {% elif filing.version and filing.version.document %}<div>Файл версии · <a href="{{ base }}/versions/{{ filing.version.number }}/files/report">{{ filing.version.document.file_name }}</a></div>{% endif %}
+        {% if filing.confirmed %}<div>Подтверждение РЗН · <a href="{{ base }}/filings/{{ filing.submission_id }}/files/{{ filing.receipt_id }}">{{ filing.receipt.file_name }}</a></div>{% endif %}
+        {% set decision = filing_result(filing) %}
+        {% if decision %}<div class="small"><a href="#decision-{{ filing.version.number }}">{{ stage(decision.result) }} · решение от {{ decision.date }}</a></div>{% endif %}
+        {% for change in filing.changes %}
+        <div class="small border-start ps-2 mt-1">{{ day(change.created_at) }} · {{ change.actor.full_name }} · {{ change.reason }}
+            <div>{{ change.before.date or '—' }} → {{ change.after.date or '—' }} · АИС {{ change.before.ais_number }} → {{ change.after.ais_number }}</div>
+            <div>{{ deliveries.get(change.before.delivered, change.before.delivered) }} → {{ deliveries.get(change.after.delivered, change.after.delivered) }} · Уведомление {{ change.before.acknowledgement_code or '—' }} → {{ change.after.acknowledgement_code or '—' }}</div>
+            {% if change.before.receipt_id and change.before.receipt_id != change.after.receipt_id %}<a href="{{ base }}/filings/{{ filing.submission_id }}/files/{{ change.before.receipt_id }}">Предыдущее подтверждение</a>{% endif %}
+            {% set after_files = snapshot_filing_file_ids(change.after) %}
+            {% for document_id in snapshot_filing_file_ids(change.before) if document_id not in after_files %}
+            {% set document = report.plan.documents|selectattr('id', 'equalto', document_id)|first %}
+            <div>Предыдущий файл подачи · <a class="text-break" href="{{ base }}/filings/{{ filing.submission_id }}/files/{{ document_id }}">{{ document.file_name if document else 'Скачать файл' }}</a></div>
+            {% endfor %}
+        </div>
+        {% endfor %}
+        {% if has_permission('edit') %}<details class="mt-2"><summary>Исправить подачу</summary>{{ filing_form(filing) }}</details>{% endif %}
+    </article>
+    {% else %}<p class="text-secondary">Поданных версий пока нет.</p>{% endfor %}
+    {% if has_permission('create') and report.status in ('planned', 'drafting', 'submitted') and (has_permission('upload') or filing_file_choices(report, report.latest)) %}
+    <details class="mt-2"{% if validation %} open{% endif %}><summary>Зарегистрировать подачу</summary>{{ filing_form() }}</details>
+    {% endif %}
+</section>
+{% include "_psur_regulatory.html" %}
+{% if section == "all" %}
+{% include "_psur_packages.html" %}
+{% include "_psur_settings.html" %}
+{% endif %}
+</div>
+{% endblock %}

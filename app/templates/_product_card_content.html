@@ -1,10 +1,15 @@
+{% from "_dra_select.html" import dra_label with context %}
+{% from "_safety_reference.html" import scope_label, file_links %}
 {% set product_warnings = pv_product_attention(product) %}
 {% set product_actions = pv_product_next_actions(product) %}
 {% set partner_count = 1 if product.mah_partner else 0 %}
 {% set contract_count = product.contract_links|rejectattr('is_deleted')|list|length %}
 {% set substance_count = product.substance_links|rejectattr('is_deleted')|list|length %}
 {% set document_count = documents_by_product.get(product.id, [])|length %}
+{% from "_registration_replacement.html" import replacement_picker, replacement_reference with context %}
 {% set registration_count = registration_rows|length %}
+{% set needs_registration = registration_count == 0 and product.display_status != 'registration_in_progress' %}
+{% set can_add_registration = product_edit_mode and product.display_status != 'registration_in_progress' %}
 <div class="product-card-summary product-card-summary-v2">
     <div class="product-card-hero">
         <div>
@@ -20,8 +25,9 @@
             <div><dt>Торговое наименование</dt><dd>{{ product.product_name or "Не указано" }}</dd></div>
             <div><dt>Лекарственная форма</dt><dd>{{ dosage_form_label(product) or "Не указана" }}</dd></div>
             <div><dt>Дозировка</dt><dd>{{ product.strength or "Не указана" }}</dd></div>
-            <div><dt>ДРУ</dt><dd>{{ product.mah_partner.partner_name if product.mah_partner else "Не указан" }}</dd></div>
+            <div><dt>ДРУ</dt><dd>{{ dra_label(product.mah_partner) if product.mah_partner else "Не указан" }}</dd></div>
             <div><dt>Действующее вещество</dt><dd>{{ substance_badges(product) }}</dd></div>
+            <div><dt>{{ _('International registration date (IBD)') }}</dt><dd>{{ product.international_registration_date.strftime('%d.%m.%Y') if product.international_registration_date else '—' }}</dd></div>
             <div><dt>Комментарий</dt><dd>{{ product.comment or "Комментарий не добавлен" }}</dd></div>
             <div><dt>Последнее обновление</dt><dd>{% if product.updated_at %}Обновлено {{ product.updated_at.strftime('%d.%m.%Y') }}{% else %}Не указано{% endif %}</dd></div>
         </dl>
@@ -30,14 +36,14 @@
     <div class="product-card-section">
         <div class="product-section-heading">
             <h4>Регистрационные удостоверения</h4>
-            {% if product_edit_mode %}
-            <button class="btn btn-outline-primary btn-sm icon-button" type="button" data-bs-toggle="collapse" data-bs-target="#product-registration-add-{{ product.id }}"><i data-lucide="plus"></i><span>Добавить РУ</span></button>
+            {% if can_add_registration %}
+            <a class="btn btn-outline-primary btn-sm icon-button" href="{{ registration_form_url }}"><i data-lucide="plus"></i><span>{{ _('Add registration certificate') }}</span></a>
             {% endif %}
         </div>
         {% if registration_count %}
         <div class="product-registration-list">
             {% for certificate in registration_rows %}
-            <div class="product-registration-row">
+            <div class="product-registration-row" id="registration-{{ certificate.id }}">
                 <div class="product-registration-main">
                     <strong>{{ certificate.registration_number }}</strong>
                     <div class="product-registration-meta">
@@ -49,10 +55,11 @@
                     {% if certificate.comment %}
                     <div class="text-secondary small">{{ certificate.comment }}</div>
                     {% endif %}
+                    {{ replacement_reference(certificate) }}
                 </div>
                 {% if product_edit_mode %}
                 <div class="product-registration-actions">
-                    <button class="btn btn-outline-secondary btn-sm icon-only" type="button" data-bs-toggle="collapse" data-bs-target="#registration-edit-{{ certificate.id }}" title="{{ _('Edit') }}"><i data-lucide="pencil"></i></button>
+                    <button class="btn btn-outline-secondary btn-sm icon-only" type="button" data-bs-toggle="collapse" data-bs-target="#registration-edit-{{ certificate.id }}" aria-controls="registration-edit-{{ certificate.id }}" aria-expanded="{{ 'true' if edit_registration == certificate.id else 'false' }}" title="{{ _('Edit') }}"><i data-lucide="pencil"></i></button>
                     <form method="post" action="/products/registrations/{{ certificate.id }}/delete">
                         <input type="hidden" name="detail_form" value="true">
                         <input type="hidden" name="expected_version" value="{{ certificate.version }}">
@@ -62,7 +69,7 @@
                 {% endif %}
             </div>
             {% if product_edit_mode %}
-            <form class="collapse product-registration-form" id="registration-edit-{{ certificate.id }}" method="post" action="/products/registrations/{{ certificate.id }}/edit">
+            <form class="collapse product-registration-form{% if edit_registration == certificate.id %} show{% endif %}" id="registration-edit-{{ certificate.id }}" method="post" action="/products/registrations/{{ certificate.id }}/edit">
                 <input type="hidden" name="detail_form" value="true">
                 <input type="hidden" name="expected_version" value="{{ certificate.version }}">
                 <input class="form-control form-control-sm" name="registration_number" value="{{ certificate.registration_number }}" placeholder="ЛП-000000" required>
@@ -78,6 +85,7 @@
                 <input class="form-control form-control-sm" name="dosage_form" value="{{ certificate.dosage_form or '' }}" placeholder="Лекарственная форма">
                 <input class="form-control form-control-sm" name="strength" value="{{ certificate.strength or '' }}" placeholder="Дозировка">
                 <input class="form-control form-control-sm product-registration-form-wide" name="comment" value="{{ certificate.comment or '' }}" placeholder="Комментарий">
+                <div class="product-registration-form-wide">{{ replacement_picker(replacement_options, certificate.replaces_registration_id, certificate.id) }}</div>
                 <button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="save"></i><span>{{ _('Save') }}</span></button>
             </form>
             {% endif %}
@@ -86,30 +94,7 @@
         {% else %}
         <div class="product-empty-state">
             <span>Регистрационные удостоверения не добавлены.</span>
-            {% if product_edit_mode %}
-            <button class="btn btn-outline-primary btn-sm icon-button" type="button" data-bs-toggle="collapse" data-bs-target="#product-registration-add-{{ product.id }}"><i data-lucide="plus"></i><span>Добавить РУ</span></button>
-            {% endif %}
         </div>
-        {% endif %}
-        {% if product_edit_mode %}
-        <form class="collapse product-registration-form" id="product-registration-add-{{ product.id }}" method="post" action="/products/{{ product.id }}/registrations">
-            <input type="hidden" name="detail_form" value="true">
-            <input type="hidden" name="expected_version" value="{{ product.version }}">
-            <input class="form-control form-control-sm" name="registration_number" placeholder="ЛП-000000" required>
-            <select class="form-select form-select-sm" name="status">
-                {% for status in registration_status_options %}
-                <option value="{{ status }}">{{ _(status) }}</option>
-                {% endfor %}
-            </select>
-            <input class="form-control form-control-sm" type="date" name="registration_date">
-            <input class="form-control form-control-sm" type="date" name="valid_until">
-            <input class="form-control form-control-sm" name="holder" placeholder="Держатель РУ">
-            <input class="form-control form-control-sm" name="country_code" placeholder="Страна">
-            <input class="form-control form-control-sm" name="dosage_form" value="{{ dosage_form_label(product) }}" placeholder="Лекарственная форма">
-            <input class="form-control form-control-sm" name="strength" value="{{ product.strength or '' }}" placeholder="Дозировка">
-            <input class="form-control form-control-sm product-registration-form-wide" name="comment" placeholder="Комментарий">
-            <button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="save"></i><span>Сохранить РУ</span></button>
-        </form>
         {% endif %}
     </div>
 
@@ -137,9 +122,9 @@
     <div class="product-card-grid">
         <div class="product-card-section">
             <h4>Требуется заполнение</h4>
-            {% if registration_count == 0 or contract_count == 0 or not product.mah_partner or substance_count == 0 or not (dosage_form_label(product)) %}
+            {% if needs_registration or contract_count == 0 or not product.mah_partner or substance_count == 0 or not (dosage_form_label(product)) %}
             <ul class="product-missing-list">
-                {% if registration_count == 0 %}<li>регистрационное удостоверение</li>{% endif %}
+                {% if needs_registration %}<li>регистрационное удостоверение</li>{% endif %}
                 {% if contract_count == 0 %}<li>договор или ДС</li>{% endif %}
                 {% if not product.mah_partner %}<li>партнер</li>{% endif %}
                 {% if substance_count == 0 %}<li>действующее вещество</li>{% endif %}
@@ -165,8 +150,8 @@
     <div class="product-card-section">
         <h4>Следующее действие</h4>
         <div class="pv-action-list">
-            {% if registration_count == 0 and (product_edit_mode) %}
-            <button class="btn btn-primary btn-sm icon-button" type="button" data-bs-toggle="collapse" data-bs-target="#product-registration-add-{{ product.id }}"><i data-lucide="plus"></i><span>Добавить РУ</span></button>
+            {% if needs_registration and can_add_registration %}
+            <a class="btn btn-primary btn-sm icon-button" href="{{ registration_form_url }}"><i data-lucide="plus"></i><span>{{ _('Add registration certificate') }}</span></a>
             {% elif contract_count == 0 and (product_edit_mode) %}
             <a class="btn btn-primary btn-sm icon-button" href="#product-contracts-{{ product.id }}"><i data-lucide="link"></i><span>Привязать договор</span></a>
             {% elif product_actions %}
@@ -174,5 +159,28 @@
             {% endif %}
         </div>
     </div>
+    <div class="product-card-section">
+        <h4>Информация по безопасности</h4>
+        {% if current_safety_references %}
+        <ul class="list-unstyled small mb-2">
+            {% for document in current_safety_references %}
+            <li class="mb-1">
+                <strong>{{ document.title }}</strong> · {{ scope_label(document) }} · {{ document.active_revision.label }}
+                <span class="ms-2">{{ file_links(document.active_revision) }}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+        <a class="btn btn-outline-primary btn-sm" href="/safety-reference?product_id={{ product.id }}">Открыть документы и редакции</a>
+    </div>
+    {% if product.rmp_not_previously_developed or product.psur_not_previously_developed %}
+    <div class="product-card-section">
+        <h4>{{ _('Document history') }}</h4>
+        <ul class="list-unstyled mb-0">
+            {% if product.rmp_not_previously_developed %}<li>{{ _('RMP') }} · {{ _('Previously not developed') }}</li>{% endif %}
+            {% if product.psur_not_previously_developed %}<li>{{ _('PSUR/PBRER Local') }} · {{ _('Previously not developed') }}</li>{% endif %}
+        </ul>
+    </div>
+    {% endif %}
     {{ immutable_documents_block(documents_by_product.get(product.id, []), 'Product', product.id, product.mah_partner_id or '', 'Приложение З-3', 'PARTNER_SPECIFIC', '/products/' ~ product.id ~ ('?edit=1' if product_edit_mode else ''), 'Нередактируемые документы препарата', context_version=product.version, show_upload=product_edit_mode, read_only=not product_edit_mode) }}
 </div>

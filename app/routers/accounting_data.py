@@ -25,6 +25,7 @@ from app.concurrency import require_version
 from app.reconciliation_excel import build_xlsx
 from app.templating import templates
 from app.ui_helpers import redirect_with_message
+from app.accounting_workspace import workspace, selection, period_summary, handoff_text, money
 
 
 router = APIRouter()
@@ -35,39 +36,22 @@ def accounting_data_page(request: Request, db: Session = Depends(get_db)):
     today = date.today()
     previous_quarter_start, previous_quarter_end = previous_quarter_bounds(today)
     current_quarter_start, _ = quarter_bounds(today)
-    filters = {
-        "partner_id": (request.query_params.get("partner_id") or "").strip(),
-        "contract_id": (request.query_params.get("contract_id") or "").strip(),
-        "year": (request.query_params.get("year") or "").strip(),
-        "quarter": (request.query_params.get("quarter") or "").strip(),
-        "status": (request.query_params.get("status") or "").strip(),
-        "responsible_user_id": (request.query_params.get("responsible_user_id") or "").strip(),
-    }
-    periods = crud.list_accounting_periods(
-        db,
-        partner_id=filters["partner_id"] or None,
-        contract_id=filters["contract_id"] or None,
-        year=int(filters["year"]) if filters["year"].isdigit() else None,
-        quarter=int(filters["quarter"]) if filters["quarter"].isdigit() else None,
-        status=filters["status"] or None,
-        responsible_user_id=filters["responsible_user_id"] or None,
-    )
+    try:
+        view = workspace(db, request.query_params)
+    except ValueError as exc:
+        view = workspace(db, request.query_params.__class__())
+        view["validation"] = str(exc)
     return templates.TemplateResponse(
         request,
         "accounting_data.html",
         {
             "request": request,
             "active_page": "accounting_data",
-            "periods": periods,
             "partners": crud.list_partners(db),
             "contracts": crud.list_contracts(db),
             "users": crud.list_users(db),
             "statuses": crud.ACCOUNTING_STATUSES,
-            "filters": filters,
-            "current_year": date.today().year,
             "activity_services": SERVICE_OPTIONS,
-            "activity_default_date_from": previous_quarter_start,
-            "activity_default_date_to": previous_quarter_end,
             "activity_previous_date_from": previous_quarter_start,
             "activity_previous_date_to": previous_quarter_end,
             "activity_current_date_from": current_quarter_start,
@@ -75,6 +59,7 @@ def accounting_data_page(request: Request, db: Session = Depends(get_db)):
             "message": request.query_params.get("message"),
             "error": request.query_params.get("error"),
             "validation": request.query_params.get("validation"),
+            **view,
         },
     )
 
@@ -121,7 +106,7 @@ def create_accounting_period_form(
 
 
 @router.get("/accounting-data/export", dependencies=[Depends(require_permission("export"))])
-def export_accounting_periods_register(db: Session = Depends(get_db)):
+def export_accounting_periods_register(request: Request, db: Session = Depends(get_db)):
     rows = [
         [
             "Год",
@@ -135,7 +120,10 @@ def export_accounting_periods_register(db: Session = Depends(get_db)):
             "Ответственный",
         ]
     ]
-    periods = crud.list_accounting_periods(db)
+    try:
+        _, _, _, periods = selection(db, request.query_params)
+    except ValueError as exc:
+        return redirect_with_message("/accounting-data", validation=str(exc))
     for period in periods:
         rows.append(
             [
@@ -162,6 +150,7 @@ def export_accounting_activity(
     date_from: date,
     date_to: date,
     service: list[str] | None = Query(None),
+    partner_id: str | None = None,
     db: Session = Depends(get_db),
 ):
     try:
@@ -170,6 +159,7 @@ def export_accounting_activity(
             date_from=date_from,
             date_to=date_to,
             services=service or [],
+            partner_id=partner_id,
         )
     except ValueError as exc:
         return redirect_with_message("/accounting-data", validation=str(exc))
@@ -186,6 +176,9 @@ def accounting_period_detail(period_id: str, request: Request, db: Session = Dep
     period = crud.get_accounting_period(db, period_id)
     if not period:
         return redirect_with_message("/accounting-data", error="Расшифровка не найдена.")
+    summary = period_summary(period)
+    report = build_activity_report(db, date_from=period.period_start, date_to=period.period_end,
+                                  services=[option["code"] for option in SERVICE_OPTIONS], partner_id=period.partner_id)
     return templates.TemplateResponse(
         request,
         "accounting_data_detail.html",
@@ -193,6 +186,11 @@ def accounting_period_detail(period_id: str, request: Request, db: Session = Dep
             "request": request,
             "active_page": "accounting_data",
             "period": period,
+            "invoice": summary,
+            "report": report,
+            "handoff": handoff_text(summary, report),
+            "money": money,
+            "activity_query": f"date_from={period.period_start}&date_to={period.period_end}&partner_id={quote(period.partner_id)}&service=icsr&service=psur&service=literature",
             "services": crud.list_accounting_services(db),
             "tariffs": crud.list_contract_accounting_tariffs(db, period.contract_id),
             "statuses": crud.ACCOUNTING_STATUSES,

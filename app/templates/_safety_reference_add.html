@@ -1,0 +1,72 @@
+{% from "_safety_reference.html" import revision_fields, scope_label %}
+<script type="application/json" id="reference-product-choices">{{ product_choices|tojson }}</script>
+<div class="modal fade" id="new-reference-dialog" tabindex="-1" aria-labelledby="new-reference-heading" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form class="modal-content" method="post" action="/safety-reference/revisions" enctype="multipart/form-data">
+            <div class="modal-header">
+                <h2 id="new-reference-heading" class="modal-title fs-5">Добавить документ</h2>
+                <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                <input type="hidden" name="product_id" value="{{ selected_product.id if selected_product else '' }}">
+                <div class="row g-3">
+                    {% if documents %}
+                    <div class="col-12">
+                        <label class="form-label" for="reference-add-mode">Что добавить</label>
+                        <select id="reference-add-mode" class="form-select">
+                            <option value="document">Новый документ</option>
+                            <option value="revision">Новую редакцию</option>
+                        </select>
+                    </div>
+                    <div id="reference-revision-target" class="col-12" hidden>
+                        <label class="form-label" for="reference-revision-document">Документ</label>
+                        <select id="reference-revision-document" class="form-select" name="document_id" required disabled>
+                            <option value="" disabled selected>Выберите документ</option>
+                            {% for document in documents %}
+                            <option value="{{ document.id }}" data-version="{{ document.version }}" data-product-id="{{ document.product_id }}">{{ document.product.product_name }} · {{ document.title }}{% if document.product.strength %} · {{ document.product.strength }}{% endif %} · {{ scope_label(document)|trim }}</option>
+                            {% endfor %}
+                        </select>
+                        <input type="hidden" name="expected_version" disabled>
+                    </div>
+                    {% endif %}
+                    <fieldset id="reference-add-scope" class="col-12">
+                        <input type="hidden" name="registration_id">
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <label class="form-label" for="new-reference-search">Препарат</label>
+                                <input id="new-reference-search" class="form-control" type="search" autocomplete="off"
+                                       placeholder="МНН или торговое название" aria-controls="new-reference-products">
+                                <select id="new-reference-products" class="form-select mt-2" size="4" required aria-label="Найденные препараты"></select>
+                                <div id="new-reference-no-results" class="form-text" role="status" hidden>Препараты не найдены.</div>
+                            </div>
+                            <div id="new-reference-registration-field" class="col-12" hidden>
+                                <label class="form-label" for="new-reference-registration">Регистрационное удостоверение</label>
+                                <select id="new-reference-registration" class="form-select" required disabled></select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="new-reference-kind">Вид документа</label>
+                                <select id="new-reference-kind" class="form-select" name="kind" required>
+                                    {% for key, name in kinds.items() %}<option value="{{ key }}"{% if key == kind %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label" for="new-reference-title">Наименование</label>
+                                <input id="new-reference-title" class="form-control" name="title" maxlength="255" placeholder="Обязательно для «Другое»">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label" for="new-reference-country">Код страны</label>
+                                <input id="new-reference-country" class="form-control" name="country_code" maxlength="2" pattern="[A-Za-z]{2}" placeholder="RU, KZ">
+                            </div>
+                        </div>
+                    </fieldset>
+                    {{ revision_fields(statuses, 'new-reference') }}
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Отмена</button>
+                <button id="reference-add-save" class="btn btn-primary" type="submit">Сохранить документ</button>
+            </div>
+        </form>
+    </div>
+</div>

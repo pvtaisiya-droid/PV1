@@ -1,0 +1,27 @@
+{% macro linked_source_table(source, link_rows=true) -%}
+<article class="psmf-material">
+    <h4>{{ source.title }}</h4>
+    {% if source.rows %}
+    <div class="table-responsive mt-2">
+        <table class="table table-sm mb-0">
+            <caption class="visually-hidden">{{ source.title }}</caption>
+            <thead><tr>{% for header in source.headers %}<th scope="col">{{ header }}</th>{% endfor %}</tr></thead>
+            <tbody>
+                {% for row in source.rows %}
+                {% set href = source.links[loop.index0] if link_rows else none %}
+                <tr>{% for value in row %}<td>{% if loop.first and href %}<a href="{{ href }}">{{ value }}</a>{% else %}{{ value }}{% endif %}</td>{% endfor %}</tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="psmf-muted mb-0 mt-2">У выбранного партнёра пока нет подходящих записей.</p>
+    {% endif %}
+</article>
+{%- endmacro %}
+
+{% macro psmf_backlink(partner_id, annex_code) -%}
+    {% if partner_id %}
+    <a class="btn btn-outline-secondary btn-sm" href="/psmf?tab=annexes&amp;annex_code={{ annex_code|urlencode }}&amp;partner_id={{ partner_id|urlencode }}">К МФСФ · {{ annex_code|replace('Приложение ', '') }}</a>
+    {% endif %}
+{%- endmacro %}

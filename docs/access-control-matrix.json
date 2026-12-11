@@ -1,19 +1,22 @@
 {
-  "reviewed_on": "2026-11-17",
+  "reviewed_on": "2026-11-24",
   "rules": {
     "authentication": "All routes except login, health and static files require an active authenticated session. Logout requires authentication only.",
     "read": "Every protected GET/HEAD additionally requires view; permission_groups are AND groups, each group is OR.",
     "development_docs": "GET /docs, /redoc, /openapi.json require authentication and view in dev; absent in prod (404).",
     "static": "/static/* is public.",
     "previews": "POST analysis and preview routes read supplied data without saving; their declared read permissions are intentional.",
-    "onboarding": "GET /partner-onboarding/new only displays the start form. POST requires create or manage_reference_data and CSRF. Saving wizard steps requires create, edit or manage_reference_data; upload alone cannot create or change reference records.",
+    "onboarding": "GET /partner-onboarding/new displays the partner details form and does not create records. POST requires create or manage_reference_data and CSRF. Saving wizard steps requires create, edit or manage_reference_data; upload alone cannot create or change reference records.",
     "outlook": "Authorization and callback additionally require edit or export (same permissions as preparing Outlook drafts).",
     "outlook_recovery": "Manual reconciliation of pending/old drafts requires manage_system_settings, CSRF, expected_version and explicit evidence of the external result; it makes no Graph calls.",
     "legacy": "User.role never grants access. Missing assignments require explicit reviewed assignment; inactive/deleted links must never be restored automatically.",
     "audit": "Audit sections require audit_view; PSUR audit CSV requires both export and audit_view; sensitive audit fields require view_sensitive_audit.",
     "message_intake": "Registration requires create; updates and linked case AE card edits require edit or icsr_workflow; duplicate searches require create, edit or icsr_workflow. All writes and duplicate searches require CSRF. Saving a new directory contact additionally requires create or manage_reference_data; creating an ICSR during handoff additionally requires create or icsr_workflow. Both message and linked case versions are checked; closed/submitted cases remain protected.",
     "package_review": "Draft intake GET reads staged source values without creating records. Draft registration and selected-case confirmation require create or icsr_workflow and CSRF; they check batch version, input snapshot and each related case token. Source diagnostics, group availability and product matching still gate import. Import and intake changes commit atomically.",
-    "integrated_clinical": "Clinical and drug forms have declared create/edit permissions plus exact action checks at runtime. R3 plans require edit and additionally create for a new case. Source identity review requires icsr_workflow; R3 export and local AS2 require view and export, with icsr_workflow for preparation and dispatch."
+    "integrated_clinical": "Clinical and drug forms have declared create/edit permissions plus exact action checks at runtime. R3 plans require edit and additionally create for a new case. Source identity review requires icsr_workflow; R3 export and local AS2 require view and export, with icsr_workflow for preparation and dispatch.",
+    "medical_requests": "GET requires view. POST actions require CSRF and current route/source versions; approve requires approve and records the session actor; other mutations require edit. Upload requires upload; directory contact creation additionally requires create or manage_reference_data. No mailbox calls or mail sending.",
+    "quality_complaints": "GET requires an authenticated session and view. All workflow writes require edit, CSRF and current route/source versions. Upload additionally requires upload; contact creation requires create or manage_reference_data. No messages are sent. Completion without a response requires a reason and date. Frozen document versions remain protected.",
+    "psur_filings": "PSUR filing writes require CSRF and the report version. Create requires create; corrections require edit and the submission version; adding files requires upload. Approval and regulatory decisions require approve."
   },
   "query_permissions": [
     {
@@ -1083,6 +1086,40 @@
     },
     {
       "method": "GET",
+      "path": "/api/psur/reports/{number}/filings",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/psur/reports/{number}/filings",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/psur/reports/{number}/packages/{version_number}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/psur/{psur_plan_id}",
       "public": false,
       "permission_groups": [],
@@ -1098,6 +1135,17 @@
         ],
         [
           "audit_view"
+        ]
+      ],
+      "source": "app/routers/psur.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/psur/{psur_plan_id}/cases/tabulation.xlsx",
+      "public": false,
+      "permission_groups": [
+        [
+          "export"
         ]
       ],
       "source": "app/routers/psur.py"
@@ -1698,6 +1746,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/meddra/search",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "edit"
+        ]
+      ],
+      "source": "app/routers/cases.py"
+    },
+    {
+      "method": "POST",
       "path": "/cases/{case_id}/reactions",
       "public": false,
       "permission_groups": [
@@ -1936,6 +1996,54 @@
         ]
       ],
       "source": "app/routers/accounting_data.py"
+    },
+    {
+      "method": "GET",
+      "path": "/contracts/financial-revision",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "manage_reference_data"
+        ]
+      ],
+      "source": "app/routers/contracts.py"
+    },
+    {
+      "method": "GET",
+      "path": "/contracts/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "manage_reference_data"
+        ]
+      ],
+      "source": "app/routers/contracts.py"
+    },
+    {
+      "method": "POST",
+      "path": "/contracts/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "manage_reference_data"
+        ]
+      ],
+      "source": "app/routers/contracts.py"
+    },
+    {
+      "method": "POST",
+      "path": "/contracts/wizard",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "manage_reference_data"
+        ]
+      ],
+      "source": "app/routers/contracts.py"
     },
     {
       "method": "POST",
@@ -2309,6 +2417,31 @@
     },
     {
       "method": "GET",
+      "path": "/journals/reconciliation",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/reconciliation_journal.py"
+    },
+    {
+      "method": "GET",
+      "path": "/journals/reconciliation/export.xlsx",
+      "public": false,
+      "permission_groups": [
+        [
+          "export"
+        ]
+      ],
+      "source": "app/routers/reconciliation_journal.py"
+    },
+    {
+      "method": "GET",
+      "path": "/journals/{journal_key}",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/journals.py"
+    },
+    {
+      "method": "GET",
       "path": "/literature-monitoring",
       "public": false,
       "permission_groups": [],
@@ -2463,10 +2596,123 @@
     },
     {
       "method": "GET",
+      "path": "/medical-requests",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/journals.py"
+    },
+    {
+      "method": "GET",
+      "path": "/medical-requests/{route_id}",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/medical_requests.py"
+    },
+    {
+      "method": "POST",
+      "path": "/medical-requests/{route_id}/approve",
+      "public": false,
+      "permission_groups": [
+        [
+          "approve"
+        ]
+      ],
+      "source": "app/routers/medical_requests.py"
+    },
+    {
+      "method": "POST",
+      "path": "/medical-requests/{route_id}/complete",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/medical_requests.py"
+    },
+    {
+      "method": "GET",
+      "path": "/medical-requests/{route_id}/files/{version_id}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/medical_requests.py"
+    },
+    {
+      "method": "POST",
+      "path": "/medical-requests/{route_id}/return",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/medical_requests.py"
+    },
+    {
+      "method": "POST",
+      "path": "/medical-requests/{route_id}/revise",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/medical_requests.py"
+    },
+    {
+      "method": "POST",
+      "path": "/medical-requests/{route_id}/save",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/medical_requests.py"
+    },
+    {
+      "method": "POST",
+      "path": "/medical-requests/{route_id}/submit",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/medical_requests.py"
+    },
+    {
+      "method": "GET",
       "path": "/message-journal",
       "public": false,
       "permission_groups": [],
-      "source": "app/routers/placeholders.py"
+      "source": "app/routers/journals.py"
+    },
+    {
+      "method": "GET",
+      "path": "/message-journal/export.csv",
+      "public": false,
+      "permission_groups": [
+        [
+          "export"
+        ]
+      ],
+      "source": "app/routers/journals.py"
+    },
+    {
+      "method": "GET",
+      "path": "/message-journal/export.xlsx",
+      "public": false,
+      "permission_groups": [
+        [
+          "export"
+        ]
+      ],
+      "source": "app/routers/journals.py"
     },
     {
       "method": "GET",
@@ -2515,6 +2761,13 @@
         ]
       ],
       "source": "app/routers/operations.py"
+    },
+    {
+      "method": "GET",
+      "path": "/other-messages",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/journals.py"
     },
     {
       "method": "GET",
@@ -2843,6 +3096,30 @@
       "source": "app/routers/products.py"
     },
     {
+      "method": "GET",
+      "path": "/products/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "manage_reference_data"
+        ]
+      ],
+      "source": "app/routers/products.py"
+    },
+    {
+      "method": "POST",
+      "path": "/products/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "manage_reference_data"
+        ]
+      ],
+      "source": "app/routers/products.py"
+    },
+    {
       "method": "POST",
       "path": "/products/registrations/{certificate_id}/delete",
       "public": false,
@@ -3111,6 +3388,17 @@
     },
     {
       "method": "POST",
+      "path": "/psmf/components/{component_id}/partner-text",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psmf.py"
+    },
+    {
+      "method": "POST",
       "path": "/psmf/components/{component_id}/return-revision",
       "public": false,
       "permission_groups": [
@@ -3135,6 +3423,17 @@
     {
       "method": "POST",
       "path": "/psmf/components/{component_id}/submit",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psmf.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psmf/import-docx",
       "public": false,
       "permission_groups": [
         [
@@ -3192,7 +3491,7 @@
       "path": "/psur",
       "public": false,
       "permission_groups": [],
-      "source": "app/routers/psur.py"
+      "source": "app/routers/psur_workspace.py"
     },
     {
       "method": "POST",
@@ -3204,6 +3503,296 @@
         ]
       ],
       "source": "app/routers/psur.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/export.xlsx",
+      "public": false,
+      "permission_groups": [
+        [
+          "export"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/legacy",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/psur.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/plans/edit",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/plans/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "create"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/plans/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "create"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/plans/{number}/edit",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/plans/{number}/edit",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/reports/{number}",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/filings",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/reports/{number}/filings/{submission_id}/files/{document_id}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/reports/{number}/manage",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/materials",
+      "public": false,
+      "permission_groups": [
+        [
+          "upload"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/reports/{number}/materials/{document_id}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/reports/{number}/packages/{version_number}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/reports/{number}/packages/{version_number}/files/{file_id}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/packages/{version_number}/{action}",
+      "public": false,
+      "permission_groups": [
+        [
+          "approve",
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/packages/{version_number}/{revision}/delete",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ],
+        [
+          "soft_delete"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/preparation/cases",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/preparation/requests",
+      "public": false,
+      "permission_groups": [
+        [
+          "create",
+          "create_related_requests"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/preparation/safety-reference",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/result/{version_number}",
+      "public": false,
+      "permission_groups": [
+        [
+          "approve"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/settings",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/versions",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ],
+        [
+          "upload"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/versions/{version_number}",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "GET",
+      "path": "/psur/reports/{number}/versions/{version_number}/files/{kind}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
+    },
+    {
+      "method": "POST",
+      "path": "/psur/reports/{number}/versions/{version_number}/files/{document_id}/delete",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ],
+        [
+          "soft_delete"
+        ]
+      ],
+      "source": "app/routers/psur_workspace.py"
     },
     {
       "method": "GET",
@@ -3356,10 +3945,232 @@
     },
     {
       "method": "GET",
-      "path": "/rmp",
+      "path": "/quality-complaints",
       "public": false,
       "permission_groups": [],
-      "source": "app/routers/placeholders.py"
+      "source": "app/routers/journals.py"
+    },
+    {
+      "method": "GET",
+      "path": "/quality-complaints/{route_id}",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "POST",
+      "path": "/quality-complaints/{route_id}/change-route",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "POST",
+      "path": "/quality-complaints/{route_id}/complete",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "GET",
+      "path": "/quality-complaints/{route_id}/files/{version_id}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "POST",
+      "path": "/quality-complaints/{route_id}/result",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "POST",
+      "path": "/quality-complaints/{route_id}/revise-result",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "POST",
+      "path": "/quality-complaints/{route_id}/save",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "POST",
+      "path": "/quality-complaints/{route_id}/start",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "POST",
+      "path": "/quality-complaints/{route_id}/update",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/quality_complaints.py"
+    },
+    {
+      "method": "GET",
+      "path": "/rmp",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/rmp.py"
+    },
+    {
+      "method": "GET",
+      "path": "/rmp/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "create"
+        ]
+      ],
+      "source": "app/routers/rmp.py"
+    },
+    {
+      "method": "POST",
+      "path": "/rmp/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "create"
+        ]
+      ],
+      "source": "app/routers/rmp.py"
+    },
+    {
+      "method": "GET",
+      "path": "/rmp/{card_id}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/rmp.py"
+    },
+    {
+      "method": "POST",
+      "path": "/rmp/{card_id}/approve",
+      "public": false,
+      "permission_groups": [
+        [
+          "approve"
+        ]
+      ],
+      "source": "app/routers/rmp.py"
+    },
+    {
+      "method": "POST",
+      "path": "/rmp/{card_id}/{action}",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/rmp.py"
+    },
+    {
+      "method": "GET",
+      "path": "/rmp/{card_id}/files/{file_id}",
+      "public": false,
+      "permission_groups": [
+        [
+          "view"
+        ]
+      ],
+      "source": "app/routers/rmp.py"
+    },
+    {
+      "method": "GET",
+      "path": "/registration-certificates",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/products.py"
+    },
+    {
+      "method": "GET",
+      "path": "/safety-reference",
+      "public": false,
+      "permission_groups": [],
+      "source": "app/routers/safety_reference.py"
+    },
+    {
+      "method": "POST",
+      "path": "/safety-reference/files/{file_id}/psmf",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit",
+          "manage_document_versions"
+        ]
+      ],
+      "source": "app/routers/safety_reference.py"
+    },
+    {
+      "method": "POST",
+      "path": "/safety-reference/revisions",
+      "public": false,
+      "permission_groups": [
+        [
+          "manage_document_versions",
+          "upload"
+        ]
+      ],
+      "source": "app/routers/safety_reference.py"
+    },
+    {
+      "method": "POST",
+      "path": "/safety-reference/{document_id}/revisions/{revision_id}/status",
+      "public": false,
+      "permission_groups": [
+        [
+          "manage_document_versions",
+          "upload"
+        ]
+      ],
+      "source": "app/routers/safety_reference.py"
     },
     {
       "method": "GET",
@@ -3641,13 +4452,6 @@
     },
     {
       "method": "GET",
-      "path": "/settings",
-      "public": false,
-      "permission_groups": [],
-      "source": "app/routers/placeholders.py"
-    },
-    {
-      "method": "GET",
       "path": "/sops",
       "public": false,
       "permission_groups": [],
@@ -3900,6 +4704,92 @@
         ]
       ],
       "source": "app/routers/users_roles.py"
+    },
+    {
+      "method": "GET",
+      "path": "/products/registrations/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit",
+          "manage_reference_data"
+        ]
+      ],
+      "source": "app/routers/products.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/audit-inspection/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "comment",
+          "create",
+          "create_related_requests"
+        ]
+      ],
+      "source": "app/routers/tasks.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/audit-inspection/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "comment",
+          "create",
+          "create_related_requests"
+        ]
+      ],
+      "source": "app/routers/tasks.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "comment",
+          "create",
+          "create_related_requests"
+        ]
+      ],
+      "source": "app/routers/tasks.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/new",
+      "public": false,
+      "permission_groups": [
+        [
+          "comment",
+          "create",
+          "create_related_requests"
+        ]
+      ],
+      "source": "app/routers/tasks.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/{task_id}/edit",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/tasks.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/{task_id}/edit",
+      "public": false,
+      "permission_groups": [
+        [
+          "edit"
+        ]
+      ],
+      "source": "app/routers/tasks.py"
     }
   ]
 }

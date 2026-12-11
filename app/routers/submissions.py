@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 from app import crud, schemas
 from app.auth import require_permission
 from app.database import get_db
+from app.psur_filings import DELIVERY_STATES
+from app.psur_workspace import report_query
 from app.statuses import status_codes
 from app.templating import templates
 
@@ -25,6 +27,8 @@ def submissions_page(request: Request, db: Session = Depends(get_db)):
             "cases": crud.list_cases(db),
             "partners": crud.list_partners(db),
             "psur_plans": psur_plans,
+            "psur_reports": {row.plan_id: row for row in db.scalars(report_query()) if not row.duplicate_of},
+            "psur_delivery_states": DELIVERY_STATES,
             "psur_by_id": {plan.id: plan for plan in psur_plans},
             "status_options": SUBMISSION_STATUS_OPTIONS,
             "active_page": "submissions",

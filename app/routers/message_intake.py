@@ -1,5 +1,7 @@
+from dataclasses import asdict
 from datetime import datetime
 from uuid import uuid4
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -11,12 +13,14 @@ from app import ae_card, crud, message_intake as intake
 from app.auth import require_any_permission, require_permission
 from app.config import get_settings
 from app.database import get_db
-from app.duplicates import DuplicateContactError, DuplicateMessageError, blocked_contact_candidates, contact_candidates, message_candidates, message_fingerprint
+from app.duplicates import (MESSAGE_REASON_LABELS, DuplicateContactError, DuplicateMessageError,
+                            blocked_contact_candidates, contact_candidates, message_candidates, message_fingerprint)
 from app.models import ContractContact
 from app.security import require_csrf
 from app.templating import templates
 from app.ui_helpers import redirect_with_message
 from app.unit_of_work import atomic_write
+from app.message_journal import SECTIONS
 
 
 router = APIRouter()
@@ -26,6 +30,15 @@ async def form_data(request: Request):
     return await request.form()
 
 
+def message_duplicate_review(request, form, error, *, back_url):
+    fields = [(key, value) for key, value in form.multi_items()
+              if key != "allow_duplicate_message" and isinstance(value, str)]
+    return templates.TemplateResponse(request, "message_duplicate_review.html", {
+        "form_action": request.url.path, "fields": fields, "back_url": back_url,
+        "message_duplicates": error.candidates, "message_reason_labels": MESSAGE_REASON_LABELS,
+    }, status_code=409)
+
+
 def get_report(db, report_id):
     report = crud.get_safety_report(db, report_id)
     if not report:
@@ -33,13 +46,13 @@ def get_report(db, report_id):
     return report
 
 
-def page(request, db, *, report=None, values=None, validation=None,
-         contact_duplicates=None, message_duplicates=None, status_code=200, e2b_draft=None):
+def page(request, db, *, report=None, values=None, validation=None, initial_route="",
+         contact_duplicates=None, message_duplicates=None, status_code=200, e2b_draft=None, reattach_files=False):
     today = datetime.now(ZoneInfo(get_settings().business_timezone)).date()
     if values is None:
         values = intake.report_values(report) if report else {
             "received_date": today.isoformat(), "message_direction": "our_company_to_partner",
-            "creation_token": str(uuid4()), "product_ids": [], "routes": [],
+            "creation_token": str(uuid4()), "product_ids": [], "routes": [initial_route] if initial_route else [],
         }
     contacts = crud.list_contract_contacts(db)
     if report:
@@ -63,6 +76,8 @@ def page(request, db, *, report=None, values=None, validation=None,
             state = ae_card.decode(values["pv_card_json"])
         except ValueError:
             pass
+    selected_route = initial_route or request.query_params.get("step")
+    active_page = next((section[1] for section in SECTIONS.values() if section[0] == selected_route), "safety_reports")
     return templates.TemplateResponse(request, "message_intake.html", {
         "request": request, "report": report, "values": values, "contacts": contacts,
         "contact_data": contact_data, "partners": crud.list_partners(db), "products": crud.list_products(db),
@@ -71,10 +86,14 @@ def page(request, db, *, report=None, values=None, validation=None,
                               if label in (values.get("quality_complaints") or [])],
         "special_situations": intake.SPECIAL_SITUATIONS,
         "documents": documents, "validation": validation, "contact_duplicates": contact_duplicates or [],
-        "message_duplicates": message_duplicates or [], "active_page": "safety_reports",
+        "message_duplicates": message_duplicates or [], "active_page": active_page,
+        "message_reason_labels": MESSAGE_REASON_LABELS,
+        "reattach_files": reattach_files,
         "message": request.query_params.get("message"), "today": today,
         "checked": lambda name: values.get(name) is True or str(values.get(name, "")).lower() in {"true", "1", "yes", "on"},
         "route_numbers": {row.route_kind: row.route_number for row in report.processing_routes} if report else {},
+        "medical_route": next((row for row in report.processing_routes if row.route_kind == "medical" and row.is_active and not row.is_deleted and (row.details or {}).get('request_type') not in {'followup', 'regulatory'}), None) if report else None,
+        "quality_route": next((row for row in report.processing_routes if row.route_kind == "quality" and row.is_active and not row.is_deleted), None) if report else None,
         "ae_state": state, "ae_products": [{"id": p.id, "name": p.product_name} for p in crud.list_products(db)],
         "ae_contacts": contact_data, "ae_case_mode": False, "ae_linked_case": ae_card.linked_case(report),
         "e2b_draft": e2b_draft,
@@ -83,8 +102,8 @@ def page(request, db, *, report=None, values=None, validation=None,
 
 
 @router.get("/safety-reports/new", response_class=HTMLResponse)
-def new_message(request: Request, db: Session = Depends(get_db)):
-    return page(request, db, validation=request.query_params.get("validation"))
+def new_message(request: Request, route_kind: Literal["", "quality", "medical", "pv", "other"] = "", db: Session = Depends(get_db)):
+    return page(request, db, validation=request.query_params.get("validation"), initial_route=route_kind)
 
 
 @router.get("/safety-reports/{report_id}/intake", response_class=HTMLResponse)
@@ -104,14 +123,14 @@ def package_group(db, batch_id, token):
     return batch, group
 
 
-def package_intake_page(request, db, batch, group, *, values=None, validation=None, status_code=200):
+def package_intake_page(request, db, batch, group, *, values=None, validation=None, status_code=200, message_duplicates=None):
     from app.concurrency import CASE_INPUTS, snapshot_token
     from app.e2b_review import document_review, draft_values
     from app.e2b_import import batch_case_groups
     groups = batch_case_groups(batch)
     selected_ids = values.get("document_ids", []) if values and values.get("documents_explicit") else None
     return page(request, db, values=values if values is not None else draft_values(db, batch, group),
-        validation=validation, status_code=status_code,
+        validation=validation, status_code=status_code, message_duplicates=message_duplicates,
         e2b_draft={"batch_id": batch.id, "token": group["token"], "version": batch.version,
                    "case_token": group["expected_case_token"], "inputs": snapshot_token(db, CASE_INPUTS),
                    "can_import": group["can_import"],
@@ -176,7 +195,9 @@ def register_package_case(batch_id: str, request: Request, case_group: str, form
     except (ValueError, ValidationError) as exc:
         db.rollback()
         batch, group = package_group(db, batch_id, case_group)
-        return package_intake_page(request, db, batch, group, values=intake.posted_values(form), validation=str(exc), status_code=422)
+        duplicates = exc.candidates if isinstance(exc, DuplicateMessageError) else None
+        return package_intake_page(request, db, batch, group, values=intake.posted_values(form), validation=str(exc),
+                                   status_code=409 if duplicates else 422, message_duplicates=duplicates)
     return redirect_with_message(f"/safety-reports/{report.id}/intake?step=pv&embed=package", message="Сообщение сохранено.")
 
 
@@ -201,6 +222,7 @@ def persist(request, db, form, report=None):
         return page(request, db, report=report, values=intake.posted_values(form), validation=message,
                     contact_duplicates=exc.candidates if isinstance(exc, DuplicateContactError) else None,
                     message_duplicates=exc.candidates if isinstance(exc, DuplicateMessageError) else None,
+                    reattach_files=any(getattr(value, "filename", None) for _, value in form.multi_items()),
                     status_code=409 if isinstance(exc, (DuplicateContactError, DuplicateMessageError)) else 422)
     active = {row.route_kind for row in report.processing_routes if row.is_active and not row.is_deleted}
     case = ae_card.linked_case(report)
@@ -277,20 +299,24 @@ def check_message_duplicates(form=Depends(form_data), db: Session = Depends(get_
         received = datetime.strptime(received, "%Y-%m-%d").date() if received else None
     except (ValueError, TypeError):
         received = None
-    source_text = form.get("original_text") or form.get("raw_text")
+    original = form.get("original_text")
+    source_text = original if isinstance(original, str) and original.strip() else form.get("raw_text")
     existing = crud.get_safety_report(db, form.get("report_id")) if form.get("report_id") else None
     if existing and message_fingerprint(source_text) == message_fingerprint(existing.original_text or existing.raw_text):
         source_text = None
+    try:
+        checksums = form.getlist("checksums") + [row[3] for row in intake.uploads(form)]
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     matches = [] if form.get("skip_messages") == "true" else message_candidates(db, text=source_text, received_date=received,
                                  sender_email=form.get("sender_email"), sender_phone=form.get("sender_phone"),
-                                 checksums=form.getlist("checksums"), exclude_id=form.get("report_id"))
+                                 checksums=checksums, exclude_id=existing.id if existing else None)
     contacts = contact_candidates(db, name=form.get("sender_name"), email=form.get("sender_email"),
                                   phones=[form.get("sender_phone")], partner_id=form.get("partner_id") or None)
     return {
         "contact_separate_allowed": not blocked_contact_candidates(contacts, allowed=True,
             partner_id=form.get("partner_id") or None, email=form.get("sender_email")),
-        "messages": [{"id": item["report"].id, "number": item["report"].safety_report_number,
-                      "url": f'/safety-reports/{item["report"].id}/intake', "reasons": item["reasons"]} for item in matches],
+        "messages": [asdict(item) for item in matches],
         "contacts": [{"id": item["contact"].id, "name": item["contact"].known_name or "", "label": item["contact"].full_name,
                       "email": item["contact"].email or "", "phone": item["contact"].mobile_phone or item["contact"].work_phone or "",
                       "partner_id": item["contact"].partner_id or "",

@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% from "_base_contract_options.html" import base_contract_options with context %}
+{% from "_contract_validity.html" import contract_validity with context %}
+{% set ru = request.state.lang == 'ru' %}
+{% set draft = contract_draft %}
+{% set page_title = 'Новый договор или ДС' if ru else 'New agreement or addendum' %}
+{% set contracts_url = '/contracts?partner_id=' ~ (draft.partner_id|urlencode) if draft.partner_id else '/contracts' %}
+{% block title %}{{ page_title }} - {{ _('PV System') }}{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='contracts_workspace.css') }}?v=4">
+<header class="contract-wizard-header">
+    <nav aria-label="{{ _('Breadcrumb') }}">
+        <a href="{{ contracts_url }}">{{ _('PV agreements') }}</a>
+        <span aria-hidden="true"> / </span>{{ page_title }}
+    </nav>
+    <h1 class="h3 mb-0">{{ page_title }}</h1>
+</header>
+
+<form class="surface contract-wizard" id="add-contract" method="post" action="/contracts/new" enctype="multipart/form-data" novalidate
+      data-contract-wizard data-start-step="{{ contract_wizard_step }}"{% if contract_wizard_error %} data-has-error{% endif %}>
+    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+
+    <nav class="contract-wizard-steps" aria-label="{{ 'Шаги добавления договора' if ru else 'Agreement setup steps' }}">
+        <button type="button" data-go-to="content" aria-current="step">{{ 'Содержание' if ru else 'Content' }}</button>
+        <button type="button" data-go-to="partner" hidden>{{ _('Partner') }}</button>
+        <button type="button" data-go-to="details" disabled>{{ 'Реквизиты' if ru else 'Agreement details' }}</button>
+        <button type="button" data-go-to="contact" hidden>{{ 'Контактное лицо' if ru else 'Contact person' }}</button>
+        <button type="button" data-go-to="products" hidden>{{ _('Products') }}</button>
+        <button type="button" data-go-to="financial" hidden>{{ _('Financial terms') }}</button>
+    </nav>
+
+    <div class="contract-wizard-body">
+        {% if contract_wizard_error %}
+        <div class="alert alert-danger py-2" role="alert">
+            {{ _(contract_wizard_error) }}
+            {% if reselect_files %}<div>{{ 'Выберите файлы заново перед сохранением.' if ru else 'Select your files again before saving.' }}</div>{% endif %}
+        </div>
+        {% endif %}
+        <section data-wizard-panel="content">
+            <fieldset>
+                <legend class="h6" tabindex="-1">{{ 'Что предусматривает договор или ДС?' if ru else 'What does the agreement or addendum cover?' }}</legend>
+                <div class="form-text mb-2" id="contract-content-help">{{ 'Можно выбрать несколько вариантов.' if ru else 'You can select more than one option.' }}</div>
+                <div class="contract-content-options" data-content-options data-required-message="{{ _('Choose the content of the agreement.') }}">
+                    {% for value, label in contract_content_labels.items() %}
+                    <label class="contract-content-option">
+                        <input class="form-check-input" type="checkbox" name="content_kind" value="{{ value }}" aria-describedby="contract-content-help"{% if value in draft.content_kind %} checked{% endif %}>
+                        <span>{{ label }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
+            <div class="mt-3" data-subject-field hidden>
+                <label class="form-label" for="contract-add-subject">{{ 'Предмет договора или ДС' if ru else 'Subject of the agreement or addendum' }}</label>
+                <textarea class="form-control" id="contract-add-subject" name="subject" rows="3" required disabled>{{ draft.subject }}</textarea>
+            </div>
+        </section>
+
+        <section data-wizard-panel="partner" hidden>
+            <h3 class="h6" tabindex="-1">{{ 'С кем заключён договор?' if ru else 'Who is the agreement with?' }}</h3>
+            <div data-pv-partner-slot></div>
+            <a class="btn btn-outline-primary btn-sm icon-button mt-3" href="/partner-onboarding/new">
+                <i data-lucide="plus"></i><span>{{ 'Новый партнёр' if ru else 'New partner' }}</span>
+            </a>
+        </section>
+
+        <section data-wizard-panel="details" hidden>
+            <h3 class="h6" tabindex="-1">{{ 'Реквизиты договора или ДС' if ru else 'Agreement or addendum details' }}</h3>
+            <div class="row g-3">
+                <div class="col-md-6" data-details-partner-slot>
+                    <div data-wizard-partner-field>
+                        {{ partner_picker(partners, 'contract-add-partner', 'partner_id', _('Partner'), _('Select partner'), draft.partner_id, required=true) }}
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" for="contract-add-type">{{ _('Contract type') }}</label>
+                    <select class="form-select" id="contract-add-type" name="contract_type">
+                        <option value="pharmacovigilance_agreement"{% if draft.contract_type == 'pharmacovigilance_agreement' %} selected{% endif %}>{{ 'Договор' if ru else 'Agreement' }}</option>
+                        <option value="additional_agreement"{% if draft.contract_type == 'additional_agreement' %} selected{% endif %}>{{ _('additional_agreement') }}</option>
+                    </select>
+                </div>
+                <div class="col-12" data-base-contract-field hidden>
+                    <label class="form-label" for="contract-add-base">{{ _('Base contract') }}</label>
+                    <select class="form-select" id="contract-add-base" name="parent_contract_id" required disabled>
+                        {{ base_contract_options(None, draft.parent_contract_id) }}
+                    </select>
+                    <div class="form-text" data-no-base-contracts hidden>{{ 'У этого партнёра пока нет основного договора.' if ru else 'This partner does not have a base agreement yet.' }}</div>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" for="contract-add-number">{{ _('Contract number') }}</label>
+                    <input class="form-control" id="contract-add-number" name="contract_number" maxlength="100" value="{{ draft.contract_number }}" required>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" for="contract-add-date">{{ _('Contract date') }}</label>
+                    <input class="form-control" id="contract-add-date" type="date" name="contract_date" value="{{ draft.contract_date or '' }}" required>
+                </div>
+                <div class="col-md-4">
+                    {{ contract_validity('contract-add-until', draft.valid_until, draft.is_indefinite) }}
+                </div>
+                <div class="col-12">
+                    <label class="form-label" for="contract-add-files">{{ 'Файлы договора или ДС' if ru else 'Agreement or addendum files' }}</label>
+                    <input class="form-control" id="contract-add-files" type="file" name="agreement_files" accept="{{ contract_file_extensions }}" multiple
+                           aria-describedby="contract-add-files-help" data-contract-files
+                           data-remove-label="{{ _('Remove') }}"
+                           data-format-error="{{ _('Attach agreement files in PDF, DOC or DOCX format.') }}">
+                    <div class="form-text" id="contract-add-files-help">{{ 'Можно прикрепить несколько файлов PDF, DOC или DOCX.' if ru else 'You can attach several PDF, DOC or DOCX files.' }}</div>
+                    <ul class="contract-wizard-files list-unstyled mb-0" data-contract-files-list hidden></ul>
+                </div>
+            </div>
+        </section>
+
+        <section data-wizard-panel="contact" hidden>
+            <h3 class="h6" tabindex="-1">{{ 'Добавить контактное лицо' if ru else 'Add a contact person' }}</h3>
+            <fieldset class="row g-3" data-branch-fields disabled>
+                <div class="col-md-6">
+                    <label class="form-label" for="contract-contact-side">{{ 'Чьё контактное лицо меняется?' if ru else 'Whose contact is changing?' }}</label>
+                    <select class="form-select" id="contract-contact-side" name="contact_side" required>
+                        <option value="">{{ 'Выберите сторону' if ru else 'Select a side' }}</option>
+                        <option value="own"{% if draft.contact_side == 'own' %} selected{% endif %}>{{ 'Наше УЛФ' if ru else 'Our QPPV' }}</option>
+                        <option value="partner"{% if draft.contact_side == 'partner' %} selected{% endif %}>{{ 'Контактное лицо партнёра' if ru else 'Partner contact' }}</option>
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" for="contract-contact-name">{{ _('Full name') }}</label>
+                    <input class="form-control" id="contract-contact-name" name="contact_name" maxlength="255" value="{{ draft.contact_name }}" required>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" for="contract-contact-email">{{ _('Email') }}</label>
+                    <input class="form-control" id="contract-contact-email" type="email" name="contact_email" maxlength="255" value="{{ draft.contact_email }}">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" for="contract-contact-phone">{{ _('Work phone') }}</label>
+                    <input class="form-control" id="contract-contact-phone" type="tel" name="contact_phone" maxlength="100" value="{{ draft.contact_phone }}">
+                </div>
+            </fieldset>
+        </section>
+
+        <section data-wizard-panel="products" hidden>
+            <h3 class="h6" id="contract-product-picker-heading" tabindex="-1">{{ 'Добавить ЛП к договору или ДС' if ru else 'Add medicines to the agreement or addendum' }}</h3>
+            <fieldset data-branch-fields disabled>
+                <div class="small text-secondary mb-2" data-inherited-products hidden>{{ 'ЛП основного договора включаются в ДС автоматически.' if ru else 'The addendum automatically includes medicines from the base agreement.' }}</div>
+                <label class="form-label" for="contract-products-search">{{ 'Поиск по названию или коду ЛП' if ru else 'Search by medicine name or code' }}</label>
+                <input class="form-control form-control-sm mb-2" type="search" id="contract-products-search" data-product-search>
+                <div class="contract-product-picker" role="group" aria-labelledby="contract-product-picker-heading">
+                    {% for product in products %}
+                    <label class="contract-product-option" data-product-option>
+                        <input class="form-check-input" type="checkbox" name="product_ids" value="{{ product.id }}"{% if product.id in draft.product_ids %} checked{% endif %}>
+                        <span>{{ product.product_name }}{% if product.product_code %} <small class="text-secondary">{{ product.product_code }}</small>{% endif %}</span>
+                    </label>
+                    {% endfor %}
+                    <p class="text-secondary small mb-0" data-no-products hidden>{{ _('No records match the filters.') }}</p>
+                </div>
+            </fieldset>
+        </section>
+        {% include "_contract_finances.html" %}
+    </div>
+
+    <footer class="contract-wizard-footer">
+        <button class="btn btn-outline-secondary" type="button" data-wizard-back hidden>{{ _('Back') }}</button>
+        <a class="btn btn-outline-secondary" href="{{ contracts_url }}" data-wizard-cancel>{{ _('Cancel') }}</a>
+        <button class="btn btn-primary" type="button" data-wizard-next>{{ _('Next') }}</button>
+        <button class="btn btn-primary" type="submit" data-wizard-save hidden>{{ _('Save contract') }}</button>
+    </footer>
+</form>
+<script defer src="{{ url_for('static', path='contract_validity.js') }}"></script>
+<script defer src="{{ url_for('static', path='contracts_workspace.js') }}?v=6"></script>
+{% endblock %}

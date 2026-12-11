@@ -11,25 +11,21 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import ae_card, crud, schemas
+from app import ae_card, case_workspace, crud, meddra, schemas
 from app.auth import require_any_permission, require_permission
-from app.causality import (
-    ASSESSOR_ROLES,
-    CAUSALITY_RESULT_LABELS,
-    NARANJO_QUESTIONS,
-    WHO_UMC_CATEGORIES,
-    WHO_UMC_DESCRIPTIONS,
-)
 from app.case_numbering import correct_numbering_partner, finalize_provisional_number
+from app.case_workspace_models import CaseClarificationReply
 from app.database import get_db
-from app.message_directions import ResolvedMessageDirection
+from app.message_directions import PARTNER_TO_OUR_COMPANY, ResolvedMessageDirection
 from app.pagination import paginate_query
+from app.routers.case_workspace import render_case_page, router as case_workspace_router
 from app.statuses import status_codes
 from app.templating import templates
 from app.ui_helpers import active_filters, redirect_with_message
 
 
 router = APIRouter()
+router.include_router(case_workspace_router)
 CASE_STATUS_OPTIONS = status_codes("case")
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -361,53 +357,9 @@ def case_detail(case_id: str, request: Request, audit_page: int = 1, db: Session
     case = crud.get_case(db, case_id)
     if not case:
         raise HTTPException(status_code=404, detail="Case not found")
-    audit_entries, audit_pagination = ([], None)
-    if "audit_view" in request.state.permission_codes:
-        audit_entries, audit_pagination = paginate_query(crud.case_audit_query(db, case.id), audit_page, 25)
-    causality_assessments = crud.list_case_causality_assessments(db, case)
-    current_user = getattr(request.state, "current_user", None)
-    ae_context = {}
-    if case.safety_report and case.safety_report.intake_enabled:
-        pv_route = ae_card.route_for(case.safety_report)
-        if pv_route:
-            ae_context = dict(ae_state=ae_card.state_for(case.safety_report, pv_route.details),
-                ae_contacts=[ae_card.directory_person(row) for row in crud.list_contract_contacts(db)],
-                ae_products=[dict(id=row.id, name=row.product_name) for row in crud.list_products(db)],
-                ae_case_mode=True, report=case.safety_report, route_numbers={"pv": pv_route.route_number})
-    return templates.TemplateResponse(
-        request,
-        "case_detail.html",
-        {
-            "request": request,
-            "case": case,
-            "products": crud.list_products(db),
-            "partners": crud.list_partners(db),
-            "audit_entries": audit_entries,
-            "audit_pagination": audit_pagination,
-            "causality_assessments": causality_assessments,
-            "who_umc_categories": WHO_UMC_CATEGORIES,
-            "who_umc_descriptions": WHO_UMC_DESCRIPTIONS,
-            "naranjo_questions": NARANJO_QUESTIONS,
-            "assessor_roles": ASSESSOR_ROLES,
-            "assessor_role_labels": dict(ASSESSOR_ROLES),
-            "default_assessor_name": (
-                current_user.full_name or current_user.email if current_user else ""
-            ),
-            "default_assessor_role": "ars" if current_user else None,
-            "causality_result_labels": CAUSALITY_RESULT_LABELS,
-            "naranjo_answers_by_assessment": {
-                assessment.id: json.loads(assessment.naranjo_answers_json)
-                for assessment in causality_assessments
-                if assessment.naranjo_answers_json
-            },
-            "today": date.today(),
-            "message": request.query_params.get("message"),
-            "error": request.query_params.get("error"),
-            "validation": request.query_params.get("validation"),
-            "active_page": "cases",
-            **ae_context,
-        },
-    )
+    if case.is_deleted:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return render_case_page(request, db, case, audit_page=audit_page)
 
 
 @router.post(
@@ -798,6 +750,24 @@ def add_case_product_form(
     return redirect_with_message(f"/cases/{case_id}?tab=product", message="Product saved.")
 
 
+@router.post(
+    "/api/meddra/search",
+    dependencies=[Depends(require_any_permission("create", "edit")), Depends(require_csrf)],
+)
+def search_meddra(response: Response, q: str = Form(..., min_length=2, max_length=120)):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        catalog = meddra.local_catalog()
+    except ValueError as exc:
+        raise HTTPException(503, str(exc), headers={"Cache-Control": "no-store"}) from None
+    matches = catalog.search(q, limit=21)
+    return {
+        "version": catalog.version,
+        "results": [coding.fields() for coding in matches[:20]],
+        "more": len(matches) > 20,
+    }
+
+
 @router.post("/cases/{case_id}/reactions", dependencies=[Depends(require_permission("create"))])
 @atomic_write
 def add_reaction_form(
@@ -809,6 +779,7 @@ def add_reaction_form(
     meddra_version: str | None = Form(None),
     meddra_pt_code: str | None = Form(None),
     meddra_pt_name: str | None = Form(None),
+    meddra_selection: str | None = Form(None),
     outcome: str | None = Form(None),
     is_serious: bool | None = Form(None),
     seriousness_death: bool | None = Form(None),
@@ -845,6 +816,7 @@ def add_reaction_form(
                 seriousness_congenital_anomaly=seriousness_congenital_anomaly,
                 seriousness_other_medically_important=seriousness_other_medically_important,
             ),
+            meddra_selection=meddra_selection,
         )
     except ValueError as exc:
         return redirect_with_message(f"/cases/{case_id}?tab=reactions", validation=str(exc))
@@ -868,7 +840,8 @@ def reaction_edit_page(case_id: str, reaction_id: str, request: Request, db: Ses
         raise HTTPException(404, "Reaction not found")
     from app.reaction_semantics import CRITERIA
     return templates.TemplateResponse(request,"reaction_edit.html",dict(request=request,case=case,reaction=reaction,
-        criteria=list(CRITERIA),validation=request.query_params.get("validation"),active_page="cases"))
+        criteria=list(CRITERIA),reactions_editable=not crud.case_is_controlled(case),
+        validation=request.query_params.get("validation"),active_page="cases"))
 
 
 @router.post("/cases/{case_id}/reactions/{reaction_id}/edit",
@@ -879,15 +852,18 @@ async def reaction_edit_form(case_id: str, reaction_id: str, request: Request,
         db: Session = Depends(get_db)):
     case, reaction = editable_reaction(db,case_id,reaction_id,expected_version,expected_reaction_version)
     data = dict(await request.form())
+    selection = data.get("meddra_selection")
     data = {k:(None if v == "" else v) for k,v in data.items() if k in schemas.ReactionUpdate.model_fields}
     try:
+        if selection is not None and not isinstance(selection, str):
+            raise ValueError("Выберите термин из результатов поиска MedDRA.")
         payload = schemas.ReactionUpdate.model_validate(data)
-        crud.update_reaction(db,case,reaction,payload)
+        crud.update_reaction(db,case,reaction,payload,meddra_selection=selection)
     except ValidationError:
         return redirect_with_message(f"/cases/{case_id}/reactions/{reaction_id}/edit", validation="Проверьте поля и укажите содержательное основание правки.")
     except ValueError as exc:
         return redirect_with_message(f"/cases/{case_id}/reactions/{reaction_id}/edit",validation=str(exc))
-    return redirect_with_message(f"/cases/{case_id}?tab=reactions",message="Реакция исправлена; источник импорта сохранён.")
+    return redirect_with_message(f"/cases/{case_id}?tab=reactions",message="Изменения реакции сохранены.")
 
 
 @router.patch("/api/cases/{case_id}/reactions/{reaction_id}",response_model=schemas.ReactionRead,
@@ -907,11 +883,14 @@ def api_update_reaction(case_id: str, reaction_id: str, payload: schemas.Reactio
 @atomic_write
 def add_followup_form(
     case_id: str,
+    request: Request,
     received_date: str | None = Form(None),
     source_type: str | None = Form(None),
     message_direction: ResolvedMessageDirection = Form(...),
     description: str | None = Form(None),
     significant_new_information: bool = Form(False),
+    clarification_ids: list[str] | None = Form(None),
+    csrf: str = Form(""),
     expected_version: int = Form(..., gt=0),
     db: Session = Depends(get_db),
 ):
@@ -919,8 +898,16 @@ def add_followup_form(
     case = crud.get_case(db, case_id)
     if not case:
         raise HTTPException(status_code=404, detail="Case not found")
+    request_ids = set(clarification_ids or [])
+    if request_ids:
+        require_csrf(request, csrf)
+        if message_direction != PARTNER_TO_OUR_COMPANY:
+            raise HTTPException(422, "Свяжите запрос с полученным повторным сообщением.")
+        available_ids = {row.id for row in case_workspace.clarifications(db, case.id)}
+        if not request_ids <= available_ids:
+            raise HTTPException(422, "Выберите запросы этого случая.")
     try:
-        crud.add_followup(
+        followup = crud.add_followup(
             db,
             case,
             schemas.FollowUpCreate(
@@ -931,9 +918,13 @@ def add_followup_form(
                 significant_new_information=significant_new_information,
             ),
         )
+        for request_id in sorted(request_ids):
+            db.add(CaseClarificationReply(clarification_id=request_id, followup_id=followup.id))
+            case_workspace.audit_event(db, case, followup, "link", "Ответ на запрос уточнений", after=request_id)
+        db.commit()
     except ValueError as exc:
-        return redirect_with_message(f"/cases/{case_id}?tab=history", validation=str(exc))
-    return redirect_with_message(f"/cases/{case_id}?tab=history", message="Follow-up saved.")
+        return redirect_with_message(f"/cases/{case_id}?tab=followup", validation=str(exc))
+    return redirect_with_message(f"/cases/{case_id}?tab=followup&follow=messages", message="Follow-up saved.")
 
 
 @router.post(
@@ -954,13 +945,16 @@ def update_followup_direction_form(
     if not followup or followup.case_id != case_id:
         raise HTTPException(status_code=404, detail="Follow-up not found")
     protect_record(db, models.FollowUp, followup_id, expected_followup_version)
+    if message_direction != PARTNER_TO_OUR_COMPANY and db.query(CaseClarificationReply).filter_by(followup_id=followup_id).first():
+        return redirect_with_message(f"/cases/{case_id}?tab=followup",
+                                     validation="Сначала снимите связи сообщения с запросами уточнений.")
     crud.update_followup_direction(
         db,
         followup,
         schemas.MessageDirectionUpdate(message_direction=message_direction),
     )
     return redirect_with_message(
-        f"/cases/{case_id}?tab=followup",
+        f"/cases/{case_id}?tab=followup&follow=messages",
         message="Направление follow-up сохранено.",
     )
 
@@ -995,8 +989,8 @@ def add_submission_form(
             ),
         )
     except ValueError as exc:
-        return redirect_with_message(f"/cases/{case_id}?tab=documents", validation=str(exc))
-    return redirect_with_message(f"/cases/{case_id}?tab=documents", message="Submission saved.")
+        return redirect_with_message(f"/cases/{case_id}?tab=documents&delivery=transfers", validation=str(exc))
+    return redirect_with_message(f"/cases/{case_id}?tab=documents&delivery=transfers", message="Submission saved.")
 
 
 @router.get("/api/cases/export.csv", dependencies=[Depends(require_permission("export"))])

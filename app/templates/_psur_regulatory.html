@@ -1,0 +1,45 @@
+<section class="surface mb-3">
+    <h2 class="h5">Решения регулятора</h2>
+    {% for version in report.versions|reverse if version.status in ('submitted', 'accepted', 'rejected') %}
+    {% set result = version.regulatory_result or {} %}
+    <article class="border-top py-2" id="decision-{{ version.number }}">
+        <h3 class="h6">Версия {{ version.number }}</h3>
+        {% if result %}
+        <p class="mb-1">{{ stage(result.result) }} · {{ result.date }}{% if result.reference %} · {{ result.reference }}{% endif %}{% if result.remarks %} · {{ result.remarks }}{% endif %}</p>
+        {% if result.response_due %}<p class="mb-1">Срок ответа · {{ result.response_due }}</p>{% endif %}
+        {% if result.document_id %}<a href="{{ base }}/materials/{{ result.document_id }}">Документ решения</a>{% endif %}
+        {% else %}<p class="text-secondary mb-1">Решение в карточке не зарегистрировано.</p>{% endif %}
+        {% if has_permission('approve') and (version == report.latest or result) %}
+        <details class="mt-2">
+            <summary>{{ 'Уточнить решение' if result else 'Зарегистрировать решение' }}</summary>
+            <form method="post" enctype="multipart/form-data" action="{{ base }}/result/{{ version.number }}" class="row g-2 mt-1">
+                {% include "_psur_tokens.html" %}
+                {% set filings = report.filings|selectattr('version', 'equalto', version)|rejectattr('submission.submission_status', 'equalto', 'failed')|list %}
+                {% if filings %}
+                <label class="col-md-6">Подача в журнале
+                    <select class="form-select form-select-sm" name="submission_id" required>
+                        {% if filings|length > 1 and not result.submission_id %}<option value="">Выберите подачу</option>{% endif %}
+                        {% for filing in filings %}
+                        <option value="{{ filing.submission_id }}"{% if result.submission_id == filing.submission_id %} selected{% endif %}>{{ day(filing.filing_date) }}{% if filing.ais_number %} · АИС {{ filing.ais_number }}{% endif %}{% if filing.submission.acknowledgement_code %} · {{ filing.submission.acknowledgement_code }}{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                {% endif %}
+                <label class="col-md-3">Результат
+                    <select class="form-select form-select-sm" name="result">
+                        {% if version == report.latest or result.result == 'accepted' %}<option value="accepted">Принят</option>{% endif %}
+                        {% if version == report.latest or result.result == 'rejected' %}<option value="rejected" {{ 'selected' if result.result == 'rejected' }}>Отклонён</option>{% endif %}
+                    </select>
+                </label>
+                <label class="col-md-3">Дата решения <input class="form-control form-control-sm" name="event_date" type="date" value="{{ result.date or '' }}" required></label>
+                <label class="col-md-3">Реквизиты решения <input class="form-control form-control-sm" name="reference" value="{{ result.reference or '' }}" maxlength="255"></label>
+                <label class="col-md-3">Срок ответа <input class="form-control form-control-sm" name="response_due" type="date" value="{{ result.response_due or '' }}"></label>
+                {% if has_permission('upload') %}<label class="col-md-5">Документ решения <input class="form-control form-control-sm" name="document" type="file"></label>{% endif %}
+                <label class="col-md-7">Примечания <input class="form-control form-control-sm" name="remarks" value="{{ result.remarks or '' }}" maxlength="2000"></label>
+                <div class="col-12"><button class="btn btn-primary btn-sm">Сохранить результат</button></div>
+            </form>
+        </details>
+        {% endif %}
+    </article>
+    {% else %}<p class="text-secondary mb-0">Нет поданных версий для регистрации решения.</p>{% endfor %}
+</section>

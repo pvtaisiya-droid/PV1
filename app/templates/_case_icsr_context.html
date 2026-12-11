@@ -1,0 +1,69 @@
+{% set can_change_stage = has_permission('edit') or has_permission('icsr_workflow') %}
+{% set next_steps = {
+    'new': ('triage', 'Перейти к оценке валидности'),
+    'triage': ('data_entry', 'Перейти к данным случая'),
+    'data_entry': ('medical_review', 'Передать на медицинскую оценку'),
+    'medical_review': ('qc', 'Передать на проверку качества'),
+    'qc': ('ready_for_submission', 'Перейти к формам и передаче'),
+    'reopened': ('data_entry', 'Вернуться к данным случая'),
+    'closed': ('reopened', 'Возобновить обработку')
+} %}
+{% set next_step = next_steps.get(case.workflow_status) %}
+<aside class="icsr-aside" id="icsr-context" aria-label="Текущая работа" tabindex="0">
+    <section class="surface icsr-card icsr-current">
+        <div class="icsr-card-heading"><h2>Сейчас в работе</h2></div>
+        <div class="icsr-card-body">
+            <div class="icsr-current-stage">{{ _(case.workflow_status) }}</div>
+            <dl class="icsr-status-details">
+                <div><dt>Ответственный</dt><dd>{{ (case.assigned_to.full_name or case.assigned_to.email) if case.assigned_to else 'Не назначен' }}</dd></div>
+                <div><dt>Срок случая</dt><dd>{{ case.due_date.strftime('%d.%m.%Y') if case.due_date else 'Не установлен' }}</dd></div>
+            </dl>
+            <div class="icsr-context-actions">
+                {% if case.workflow_status in ['data_entry', 'reopened'] %}
+                <a class="btn icsr-button btn-sm" href="?tab=medical" data-case-open-tab="medical">Дополнить данные НЯ</a>
+                {% elif case.workflow_status == 'ready_for_submission' %}
+                <a class="btn btn-primary btn-sm" href="/cases/{{ case.id }}?tab=documents">Открыть формы и передачу</a>
+                {% endif %}
+                {% if can_change_stage %}
+                {% if next_step %}
+                <button class="btn btn-primary btn-sm" type="button" data-icsr-dialog="icsr-stage-edit" data-icsr-next-stage="{{ next_step[0] }}">{{ next_step[1] }}</button>
+                {% endif %}
+                <button class="btn icsr-button btn-sm" type="button" data-icsr-dialog="icsr-stage-edit">Изменить этап</button>
+                {% endif %}
+            </div>
+        </div>
+    </section>
+    <section class="surface icsr-card">
+        <div class="icsr-card-heading"><h2>Фолоу-апы</h2></div>
+        <div class="icsr-card-body icsr-context-actions">
+            <a class="icsr-context-link" href="?tab=followup&amp;follow=requests" data-case-open-tab="followup" data-case-open-view="requests">
+                <strong>Ожидают ответа <span>{{ icsr_open_requests }}</span></strong>
+                <span>Всего запросов {{ icsr_requests|length }}</span>
+            </a>
+            <a class="icsr-context-link" href="?tab=followup&amp;follow=messages" data-case-open-tab="followup" data-case-open-view="messages">
+                <strong>К разбору <span>{{ icsr_pending_followups }}</span></strong>
+                <span>Повторных сообщений {{ icsr_followups|length }}</span>
+            </a>
+        </div>
+    </section>
+</aside>
+{% if can_change_stage %}
+<dialog class="icsr-dialog" id="icsr-stage-edit" aria-labelledby="icsr-stage-edit-heading">
+    <div class="icsr-dialog-heading">
+        <h2 id="icsr-stage-edit-heading">Изменить этап обработки</h2>
+        <form method="dialog"><button class="btn icsr-button btn-sm" aria-label="Закрыть">×</button></form>
+    </div>
+    <form class="icsr-dialog-content" method="post" action="/cases/{{ case.id }}/status">
+        <input type="hidden" name="expected_version" value="{{ case.version }}">
+        <label class="form-label d-block">Этап
+            <select class="form-select" name="workflow_status" data-icsr-current-stage="{{ case.workflow_status }}">
+                {% for code in icsr_status_options %}
+                <option value="{{ code }}" {% if code == case.workflow_status %}selected{% endif %}>{{ _(code) }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="form-label d-block">Причина изменения<input class="form-control" name="change_reason"></label>
+        <button class="btn btn-primary btn-sm" type="submit">Сохранить этап</button>
+    </form>
+</dialog>
+{% endif %}

@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% from "_workflow.html" import navigation %}
+{% block title %}{{ _('Literature Monitoring') }} - {{ _('PV System') }}{% endblock %}
+{% block body_class %}lit-monitoring-page{% endblock %}
+{% macro state_label(state) -%}
+    <span class="lit-state" data-state="{{ state }}">{{ states[state] }}</span>
+{%- endmacro %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='workflow.css') }}?v=20261130">
+<link rel="stylesheet" href="{{ url_for('static', path='literature_weekly.css') }}?v=20261206">
+<header class="workflow-heading">
+    <h1>{{ _('Literature Monitoring') }}</h1>
+</header>
+{{ navigation(workspace_tabs) }}
+<section class="lit-weekly lit-workspace" data-lit-weekly data-messages='{{ messages|tojson }}'>
+    <div class="lit-toolbar lit-mainbar">
+        <nav class="lit-views" aria-label="{{ tr('Недельный мониторинг', 'Weekly monitoring') }}">
+            <a href="{{ sources_url }}"{% if view == 'sources' %} aria-current="page"{% endif %}>{{ tr('Источники и результаты', 'Sources and results') }}</a>
+            <a href="{{ journals_url }}"{% if view == 'journals' %} aria-current="page"{% endif %}>{{ tr('Журналы партнёров', 'Partner journals') }}</a>
+        </nav>
+        <form class="lit-week-controls" method="get" action="/literature-monitoring" data-week-form>
+            <input type="hidden" name="tab" value="weekly">
+            <input type="hidden" name="view" value="{{ view }}">
+            <input type="hidden" name="group" value="{{ group }}">
+            {% if view == 'journals' and partner %}<input type="hidden" name="journal_partner" value="{{ partner }}">{% endif %}
+            {% if previous %}<a class="btn btn-outline-secondary btn-sm" href="{{ previous }}" aria-label="{{ tr('Предыдущая неделя', 'Previous week') }}">←</a>{% endif %}
+            <label class="lit-week-date">
+                <span>{{ week_label }}</span>
+                <input type="date" name="week" value="{{ week }}" aria-label="{{ tr('Выбрать неделю по дате', 'Choose week by date') }}">
+            </label>
+            {% if following %}<a class="btn btn-outline-secondary btn-sm" href="{{ following }}" aria-label="{{ tr('Следующая неделя', 'Next week') }}">→</a>{% endif %}
+            <a class="btn btn-link btn-sm" href="{{ current }}">{{ tr('Текущая', 'Current week') }}</a>
+            <noscript><button class="btn btn-outline-secondary btn-sm">{{ tr('Открыть', 'Open') }}</button></noscript>
+        </form>
+    </div>
+    <p class="alert alert-danger" role="alert" data-lit-error hidden></p>
+    {% if saved in ('mark', 'undo') %}
+    <div class="lit-feedback" role="status">
+        <span>{{ tr('Действие отменено.', 'Decision undone.') if saved == 'undo' else tr('Результат сохранён.', 'Decision saved.') }}</span>
+        {% if undo %}<button type="button" class="btn btn-link btn-sm" data-undo='{{ undo|tojson }}'>{{ tr('Отменить действие', 'Undo decision') }}</button>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if view == 'sources' %}
+        <div class="lit-toolbar lit-options">
+            <div class="lit-legend" aria-label="{{ tr('Обозначения результатов', 'Decision legend') }}">
+                <span data-state="unknown">{{ states['unknown'] }}</span>
+                <span data-state="yes">{{ tr('Да — публикации есть', 'Yes — publications found') }}</span>
+                <span data-state="no">{{ tr('Нет — результатов нет', 'No — no results') }}</span>
+            </div>
+            <form method="get" action="/literature-monitoring" data-select-form>
+                <input type="hidden" name="tab" value="weekly">
+                <input type="hidden" name="week" value="{{ week }}">
+                <label>{{ tr('Группировать ЛП', 'Group products') }}
+                    <select class="form-select form-select-sm" name="group">
+                        <option value="partner" {% if group == 'partner' %}selected{% endif %}>{{ tr('По партнёру', 'By partner') }}</option>
+                        <option value="inn" {% if group == 'inn' %}selected{% endif %}>{{ tr('По МНН', 'By INN') }}</option>
+                    </select>
+                </label>
+                <noscript><button class="btn btn-outline-secondary btn-sm">{{ tr('Применить', 'Apply') }}</button></noscript>
+            </form>
+        </div>
+        {% for source in sources %}
+        <details class="lit-source" id="source-{{ source.key }}" data-source="{{ source.key }}" data-token="{{ source.token }}"
+                 data-name="{{ source.name }}"{% if loop.first %} open{% endif %}>
+            <summary>
+                <span class="lit-source-name">{{ source.name }}</span>
+                <span class="lit-count">{{ tr('Отмечено', 'Checked') }} {{ source.marked }} {{ tr('из', 'of') }} {{ source.rows|length }}</span>
+            </summary>
+            <div class="lit-source-tools">
+                <label>{{ tr('Поиск по МНН', 'Search by INN') }}
+                    <select class="form-select form-select-sm" data-inn aria-label="{{ tr('Поиск по МНН', 'Search by INN') }} · {{ source.name }}">
+                        <option value="">{{ tr('Все МНН источника', 'All INNs in this source') }}</option>
+                        {% for id, name in source.substances %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+                    </select>
+                </label>
+                {% if editable and source.has_scope %}
+                    <div class="lit-scope-actions">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-action="search_no">{{ tr('Нет результатов', 'No results') }}</button>
+                        <button type="button" class="btn btn-outline-primary btn-sm" data-action="search_yes">{{ tr('Есть публикации…', 'Publications found…') }}</button>
+                    </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm lit-source-empty" data-action="source_no">{{ tr('Обновлений нет — для всех ЛП', 'No updates for any product') }}</button>
+                {% endif %}
+            </div>
+            <div class="lit-table-wrap">
+                <table class="lit-table">
+                    <thead><tr>
+                        <th scope="col">{{ tr('Лекарственный препарат', 'Medicinal product') }}</th>
+                        <th scope="col">{{ tr('МНН', 'INN') if group == 'partner' else tr('Партнёр', 'Partner') }}</th>
+                        <th scope="col">{{ tr('Результат недели', 'Weekly decision') }}</th>
+                        <th scope="col" class="lit-publication-col">{{ tr('Публикации', 'Publications') }}</th>
+                    </tr></thead>
+                    {% for group_name, rows in source.rows|groupby('inn' if group == 'inn' else 'partner') %}
+                    <tbody data-row-group>
+                        <tr class="lit-group-row"><th scope="rowgroup" colspan="4">{{ group_name }}</th></tr>
+                        {% for position, position_rows in rows|groupby('position') %}
+                        {% set show_position = position_rows|length > 1 %}
+                        {% if show_position %}
+                        <tr class="lit-position-row" data-position-heading="{{ position }}"><th colspan="4">{{ position_rows[0].product }}</th></tr>
+                        {% endif %}
+                        {% for row in position_rows %}
+                        <tr data-row="{{ row.key }}" data-editable="{{ 'yes' if row.editable else 'no' }}"
+                            data-partner="{{ row.partner }}" data-position="{{ row.position }}" data-product="{{ row.product }}" data-inns="{{ row.substances|list|join(' ') }}"
+                            data-variant="{{ row.form if row.form_separated else '' }}"
+                            data-inn-name="{{ row.inn }}" data-state="{{ row.state }}" data-state-label="{{ states[row.state] }}">
+                            <th scope="row"{% if show_position %} class="lit-form-row"{% endif %}>
+                                {% if show_position %}
+                                <span>{{ row.form or tr('Форма не указана', 'Form unavailable') }}</span>
+                                {% else %}
+                                <span>{{ row.product }}</span>
+                                {% if row.form_separated %}<small>{{ row.form }}</small>{% endif %}
+                                {% endif %}
+                                {% if row.review %}<small class="lit-scope-review">{{ tr('Сверить охват при замене РУ', 'Review scope after registration replacement') }}</small>{% endif %}
+                            </th>
+                            <td>{{ row.inn if group == 'partner' else row.partner }}</td>
+                            <td>
+                                <div class="lit-result">
+                                    {{ state_label(row.state) }}
+                                    {% if editable and row.editable %}
+                                    <div class="lit-result-buttons" role="group" aria-label="{{ tr('Отметка для', 'Decision for') }} {{ row.product }}">
+                                        {% for state in ('yes', 'no') %}
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" data-action="row_{{ state }}"
+                                                aria-pressed="{{ 'true' if row.state == state else 'false' }}">{{ states[state] }}</button>
+                                        {% endfor %}
+                                    </div>
+                                    {% endif %}
+                                </div>
+                                {% if row.state == 'yes' %}<a class="lit-publication-compact" href="{{ row.publications }}">{{ tr('К публикациям', 'Open publications') }} →</a>{% endif %}
+                            </td>
+                            <td class="lit-publication-col">{% if row.state == 'yes' %}<a href="{{ row.publications }}">{{ tr('К публикациям', 'Open publications') }} →</a>{% else %}<span class="lit-muted">—</span>{% endif %}</td>
+                        </tr>
+                        {% endfor %}
+                        {% endfor %}
+                    </tbody>
+                    {% endfor %}
+                </table>
+            </div>
+            <details class="lit-composition">
+                <summary>{{ tr('Состав поиска', 'Search composition') }}</summary>
+                <ul>
+                    {% for row in source.rows if row.editable %}
+                    <li>{{ row.partner }} · {{ row.product }}{% if row.forms %} · {{ row.forms|join(', ') }}{% endif %} · {{ row.inn }}
+                        {% for strategy in row.strategies.values() %}
+                        <a href="{{ strategy.url }}">{{ strategy.label or tr('Стратегия поиска', 'Search strategy') }}</a>{% if not loop.last %}, {% endif %}
+                        {% endfor %}
+                        {% if row.registrations %}
+                        <details class="lit-registrations">
+                            <summary>{{ tr('РУ препарата', 'Registration certificates') }} ({{ row.registrations|length }})</summary>
+                            <ul>{% for number in row.registrations %}<li>{{ number }}</li>{% endfor %}</ul>
+                        </details>
+                        {% endif %}
+                        {% if row.review %}
+                        <ul>
+                            {% for item in row.review %}
+                            <li>{{ tr('Сверить охват при замене РУ', 'Review scope after registration replacement') }}
+                                {{ item.previous }} → <a href="{{ item.url }}">{{ item.current }}</a>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        {% endif %}
+                    </li>
+                    {% else %}<li>{{ tr('Действующих стратегий для этого источника нет.', 'No active strategies cover this source.') }}</li>
+                    {% endfor %}
+                </ul>
+            </details>
+        </details>
+        {% else %}
+        <div class="lit-empty">
+            <p>{{ tr('На эту неделю нет источников с привязанными препаратами.', 'No sources with linked products cover this week.') }}</p>
+            <a href="/literature-monitoring?tab=plan">{{ tr('Открыть стратегии поиска', 'Open search strategies') }} →</a>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div class="lit-toolbar lit-options">
+            <h2>{{ tr('Журнал партнёра', 'Partner journal') }}</h2>
+            {% if partners %}
+            <form method="get" action="/literature-monitoring" data-select-form>
+                <input type="hidden" name="tab" value="weekly">
+                <input type="hidden" name="view" value="journals">
+                <input type="hidden" name="week" value="{{ week }}">
+                <label>{{ tr('Партнёр', 'Partner') }}
+                    <select class="form-select form-select-sm" name="journal_partner">
+                        {% for id, name in partners %}<option value="{{ id }}" {% if id == partner %}selected{% endif %}>{{ name }}</option>{% endfor %}
+                    </select>
+                </label>
+                <noscript><button class="btn btn-outline-secondary btn-sm">{{ tr('Открыть', 'Open') }}</button></noscript>
+            </form>
+            {% endif %}
+        </div>
+        {% if journal %}
+        <div class="lit-table-wrap lit-journal">
+            <table class="lit-table">
+                <thead><tr>
+                    <th scope="col">{{ tr('Источник', 'Source') }}</th>
+                    <th scope="col">{{ tr('Лекарственный препарат', 'Medicinal product') }}</th>
+                    <th scope="col">{{ tr('МНН', 'INN') }}</th>
+                    <th scope="col">{{ tr('Результат недели', 'Weekly decision') }}</th>
+                </tr></thead>
+                <tbody>
+                    {% for row in journal %}
+                    <tr><td>{{ row.source }}</td><th scope="row">{{ row.product }}{% if row.form_separated %}<small>{{ row.form }}</small>{% endif %}</th><td>{{ row.inn }}</td><td>{{ state_label(row.state) }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="lit-empty">{{ tr('За эту неделю отметок нет.', 'No decisions have been recorded for this week.') }}</p>
+        {% endif %}
+    {% endif %}
+    {% if editable %}
+    <form action="/literature-monitoring/weekly/decision" method="post" data-write-form hidden>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="week" value="{{ week }}">
+        <input type="hidden" name="group" value="{{ group }}">
+    </form>
+    <dialog class="lit-dialog" data-lit-dialog aria-labelledby="lit-dialog-title">
+        <form method="dialog">
+            <h2 id="lit-dialog-title"></h2>
+            <p class="lit-muted" data-dialog-source></p>
+            <fieldset data-bulk-choice hidden>
+                <legend>{{ tr('Какие ЛП отметить?', 'Which products should be marked?') }}</legend>
+                <label><input type="radio" name="scope" value="all"> {{ tr('Все ЛП этого поиска', 'All products in this search') }}</label>
+                <label><input type="radio" name="scope" value="selected"> {{ tr('Конкретные ЛП', 'Selected products') }}</label>
+            </fieldset>
+            <div class="lit-choices" data-choices></div>
+            <p class="lit-warning" role="status" data-replace hidden></p>
+            <p class="alert alert-danger" role="alert" data-dialog-error hidden></p>
+            <div class="lit-dialog-actions">
+                <button type="submit" class="btn btn-outline-secondary" value="cancel" autofocus>{{ _('Cancel') }}</button>
+                <button type="submit" class="btn btn-primary" value="apply">{{ tr('Применить', 'Apply') }}</button>
+            </div>
+        </form>
+    </dialog>
+    {% endif %}
+</section>
+<script defer src="{{ url_for('static', path='literature_weekly.js') }}"></script>
+{% endblock %}

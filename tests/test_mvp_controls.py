@@ -29,7 +29,7 @@ def create_test_partner(db, code: str):
     )
 
 
-def test_partners_filter_by_reconciliation_frequency_and_hide_acme_hint(client):
+def test_partners_filter_by_reconciliation_frequency(client):
     from app import crud, schemas
     from app.database import SessionLocal
 
@@ -59,9 +59,29 @@ def test_partners_filter_by_reconciliation_frequency_and_hide_acme_hint(client):
     assert f"FREQ-QUARTERLY-{suffix}".upper() not in response.text
     assert 'name="reconciliation_frequency_filter"' in response.text
     assert '<option value="monthly" selected>' in response.text
-    assert "Латинские заглавные буквы, цифры и дефис" in response.text
-    assert 'placeholder="ABC"' in response.text
-    assert 'name="partner_name" placeholder="Партнер"' in response.text
+
+
+def test_partners_show_all_matches_in_one_scrollable_register(client):
+    from app.database import SessionLocal
+    from app.models import Partner
+
+    codes = [f"ONE-PAGE-{index:02d}" for index in range(24)]
+    with SessionLocal() as db:
+        db.add_all(
+            Partner(partner_code=code, partner_name=f"Test partner {code}", partner_type="fn")
+            for code in codes
+        )
+        db.add(Partner(partner_code="OTHER-PARTNER", partner_name="Unrelated partner", partner_type="fn"))
+        db.commit()
+
+    response = client.get("/partners", params={"search": "ONE-PAGE", "page": 2, "per_page": 2})
+
+    assert response.status_code == 200
+    assert all(f">{code}</td>" in response.text for code in codes)
+    assert ">OTHER-PARTNER</td>" not in response.text
+    assert 'class="table-responsive partner-register-scroll" tabindex="0"' in response.text
+    assert 'class="pagination-bar' not in response.text
+    assert 'name="return_to" value="/partners?search=ONE-PAGE"' in response.text
 
 
 def test_core_pages_and_server_pagination(client):
@@ -136,7 +156,6 @@ def test_sidebar_menu_target_order_and_direct_sections():
     direct_groups = {
         "pv_plan": "/",
         "training": "/training",
-        "journals": "/message-journal",
         "document_registry": "/documents",
         "literature_monitoring": "/literature-monitoring",
         "submissions_filings": "/submissions",
@@ -150,19 +169,25 @@ def test_sidebar_menu_target_order_and_direct_sections():
         "/partners",
         "/contract-contacts",
         "/contracts",
-        "/contract-imports",
         "/accounting-data",
     ]
     assert [child["href"] for child in groups_by_key["safety_workflow"]["children"]] == [
         "/safety-reports",
         "/cases",
+        "/quality-complaints",
+        "/medical-requests",
+        "/other-messages",
         "/partner-reconciliation",
         "/gpt-analysis",
     ]
-    assert groups_by_key["safety_workflow"]["label"] == "Safety Messages"
+    assert groups_by_key["safety_workflow"]["label"] == "All messages"
     assert groups_by_key["safety_workflow"]["children"][0]["label"] == "All incoming messages"
     assert groups_by_key["safety_workflow"]["children"][-1]["label"] == "GPT analysis"
-    assert groups_by_key["administration"]["children"][-1]["label"] == "Audit Log"
+    assert [child["href"] for child in groups_by_key["administration"]["children"]] == [
+        "/users-roles#users",
+        "/users-roles#roles",
+        "/audit-log",
+    ]
     assert [child["href"] for child in groups_by_key["pv_modules"]["children"]] == [
         "/psmf",
         "/psur",
@@ -1850,7 +1875,7 @@ def test_partner_onboarding_wizard_saves_real_entities(client):
 
     suffix = uuid4().hex[:8]
     start = client.post("/partner-onboarding/new", follow_redirects=False,
-                        data=Forms(client.get("/partner-onboarding/new").text).forms["/partner-onboarding/new"])
+                        data={"csrf": Forms(client.get("/partner-onboarding/new").text).forms["/partner-onboarding/new"]["csrf"]})
     assert start.status_code == 303
     wizard_id = start.headers["location"].split("?")[0].split("/")[2]
 
@@ -2003,7 +2028,7 @@ def test_partner_onboarding_wizard_saves_real_entities(client):
 
     partner_page = client.get(f"/partners/{partner_id}")
     assert partner_page.status_code == 200
-    assert "Состояние подключения" in partner_page.text
+    assert "Заполнение карточки" in partner_page.text
     products_page = client.get(f"/products?partner_id={partner_id}")
     assert products_page.status_code == 200
     assert f"Wizard Product {suffix}" in products_page.text
@@ -2026,7 +2051,7 @@ def test_partner_onboarding_duplicate_warning_and_finish_without_contract(client
         )
 
     start = client.post("/partner-onboarding/new", follow_redirects=False,
-                        data=Forms(client.get("/partner-onboarding/new").text).forms["/partner-onboarding/new"])
+                        data={"csrf": Forms(client.get("/partner-onboarding/new").text).forms["/partner-onboarding/new"]["csrf"]})
     wizard_id = start.headers["location"].split("?")[0].split("/")[2]
     duplicate_response = post_current(client,
         f"/partner-onboarding/{wizard_id}/step/1",
@@ -2181,7 +2206,7 @@ def test_psmf_partner_source_uses_only_current_partner_fields(client):
 def test_partner_onboarding_uses_requested_fast_scenario_fields(client):
     suffix = uuid4().hex[:8]
     start = client.post("/partner-onboarding/new", follow_redirects=False,
-                        data=Forms(client.get("/partner-onboarding/new").text).forms["/partner-onboarding/new"])
+                        data={"csrf": Forms(client.get("/partner-onboarding/new").text).forms["/partner-onboarding/new"]["csrf"]})
     wizard_id = start.headers["location"].split("?")[0].split("/")[2]
     saved = post_current(client,
         f"/partner-onboarding/{wizard_id}/step/1",
@@ -2202,17 +2227,23 @@ def test_partner_onboarding_uses_requested_fast_scenario_fields(client):
 
     step_2 = client.get(f"/partner-onboarding/{wizard_id}/step/2").text
     assert all(label in step_2 for label in ("Статус контакта", "Актуальный", "Добавочный номер", "Сайт компании", "Участие в сверке сообщений"))
+    assert 'aria-current="step"><span>2</span>' in step_2
+    for other_step in (1, 3, 4, 5, 6, 7):
+        assert f'href="/partner-onboarding/{wizard_id}/step/{other_step}"' in step_2
 
     step_3 = client.get(f"/partner-onboarding/{wizard_id}/step/3").text
     assert all(label in step_3 for label in ("Тип договора", "Основной договор", "Номер", "Дата", "Действителен до"))
-    assert "Файл договора или ДС" not in step_3
+    assert 'name="contract_file" accept=".doc,.docx,.pdf"' in step_3
+    assert 'value="save_stay"' in step_3
 
     step_4 = client.get(f"/partner-onboarding/{wizard_id}/step/4").text
-    assert all(label in step_4 for label in ("Торговое наименование", "Наименование RU", "Наименование EN", "АТХ / ATC-код", "ЛФ на русском", "Группа на английском", "Дозировка", "Комментарий"))
-    assert "Статус РУ" not in step_4
+    assert 'id="product-step-status-tab"' in step_4
+    assert 'id="product-step-agreements-tab"' not in step_4
+    assert Forms(step_4).forms["/products/new"]["onboarding_id"] == wizard_id
 
     step_5 = client.get(f"/partner-onboarding/{wizard_id}/step/5").text
-    assert all(label in step_5 for label in ("Услуги и цены", "Договор", "Услуга", "Ед.", "Цена", "Комментарий к услуге"))
+    assert step_5.count('name="standard_price"') == 6
+    assert "Название услуги" in step_5
     assert "E2B" not in step_5
 
 
@@ -2459,7 +2490,7 @@ def test_psmf_builder_seed_blocks_and_draft_docx(client, tmp_path):
 
     structure_page = client.get("/psmf?tab=structure")
     assert structure_page.status_code == 200, structure_page.text
-    assert "Главы МФСФ" in structure_page.text
+    assert 'aria-label="Разделы МФСФ"' in structure_page.text
 
     with SessionLocal() as db:
         partner = create_test_partner(db, "PSMF-BUILDER")
@@ -2493,19 +2524,19 @@ def test_psmf_builder_seed_blocks_and_draft_docx(client, tmp_path):
     structure_page = client.get(f"/psmf?tab=annexes&root_component_id={partner_root_id}")
     assert structure_page.status_code == 200, structure_page.text
     assert "Приложение Б-1.1" not in structure_page.text
-    assert "Приложение Б-1" in structure_page.text
+    assert "Б-1. Организационная структура" in structure_page.text
     assert (
         f"/psmf?tab=annexes&component_id={partner_component_id}" in structure_page.text
         or f"/psmf?tab=annexes&amp;component_id={partner_component_id}" in structure_page.text
     )
 
-    component_page = client.get(f"/psmf?tab=components&component_id={partner_component_id}")
+    component_page = client.get(f"/psmf?tab=components&component_id={partner_component_id}&partner_id={partner_id}")
     assert component_page.status_code == 200, component_page.text
     assert (
         f"/psmf/blocks/{partner_block_id}/edit" in component_page.text
     )
 
-    chapters_page = client.get(f"/psmf?tab=chapters&component_id={partner_component_id}")
+    chapters_page = client.get(f"/psmf?tab=chapters&component_id={partner_component_id}&partner_id={partner_id}")
     assert chapters_page.status_code == 200, chapters_page.text
     assert partner_block_id in chapters_page.text
     assert "Приложения" in chapters_page.text
@@ -2587,7 +2618,7 @@ def test_psmf_page_without_selected_partner_handles_bound_partner_blocks(client)
 
     response = client.get("/psmf?tab=structure")
     assert response.status_code == 200, response.text
-    assert "Главы МФСФ" in response.text
+    assert 'aria-label="Разделы МФСФ"' in response.text
 
 
 def test_psmf_pdf_package_appends_partner_pdf_attachments(client, tmp_path):
@@ -2696,9 +2727,9 @@ def test_psmf_can_skip_empty_partner_blocks(client):
     assert block.id not in included_block_ids
 
 
-def test_psmf_splits_common_and_partner_annexes(client):
+def test_psmf_shows_both_annex_parts_and_preserves_legacy_links(client):
     from app.database import SessionLocal
-    from app.models import Partner, PSMFBlock, PSMFComponent
+    from app.models import PSMFBlock, PSMFComponent
 
     client.get("/psmf")
     with SessionLocal() as db:
@@ -2716,11 +2747,10 @@ def test_psmf_splits_common_and_partner_annexes(client):
         partner_id = partner.id
         component_id = partner_block.component_id
         block_id = partner_block.id
-        parent_component_id = partner_block.component.parent_component_id
         common_sibling = (
             db.query(PSMFComponent)
             .filter(
-                PSMFComponent.parent_component_id == parent_component_id,
+                PSMFComponent.parent_component_id == partner_block.component.parent_component_id,
                 PSMFComponent.id != component_id,
                 PSMFComponent.is_deleted.is_(False),
             )
@@ -2746,11 +2776,15 @@ def test_psmf_splits_common_and_partner_annexes(client):
         f"/psmf?tab=partner_annexes&partner_id={partner_id}&component_id={component_id}"
     )
     assert partner_page.status_code == 200, partner_page.text
-    assert block_id in partner_page.text
-    assert f'value="{parent_component_id}"' in partner_page.text
-    if common_sibling_id:
-        assert common_sibling_id not in partner_page.text
-    assert "partner_annexes" in partner_page.text
+    canonical = client.get(f"/psmf?tab=annexes&partner_id={partner_id}&component_id={component_id}")
+    for page in [canonical, partner_page]:
+        assert page.status_code == 200, page.text
+        assert 'data-psmf-part="common"' in page.text
+        assert 'data-psmf-part="partner"' in page.text
+        assert 'href="/psmf?tab=partner_annexes' not in page.text
+        assert block_id in page.text
+        if common_sibling_id:
+            assert common_sibling_id in page.text
 
 
 def test_psmf_approval_can_return_component_for_revision(client):
@@ -2855,7 +2889,8 @@ def test_psmf_version_history_opens_archived_versions_read_only(client):
     )
     assert archived_component_page.status_code == 200, archived_component_page.text
     assert "Архивный текст раздела" in archived_component_page.text
-    assert "Редактирование недоступно" in archived_component_page.text
+    assert "Только для чтения" in archived_component_page.text
+    assert f"/psmf/components/{component_id}/save" not in archived_component_page.text
     assert f"/psmf?tab=chapters&amp;component_id={component_id}" in archived_component_page.text
 
     block_page = client.get(f"/psmf/blocks/{block_id}/edit")

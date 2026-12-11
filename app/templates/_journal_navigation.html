@@ -1,0 +1,8 @@
+<div class="journal-compact-navigation">
+    <label for="journal-section">{{ _('Journals') }}</label>
+    <select id="journal-section" class="form-select form-select-sm" data-journal-navigation>
+        {% for key, label, icon, href, page in journal_navigation %}
+        <option value="{{ href }}" {% if key == journal_key %}selected{% endif %}>{{ _(label) }}</option>
+        {% endfor %}
+    </select>
+</div>

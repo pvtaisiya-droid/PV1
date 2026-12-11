@@ -1,0 +1,41 @@
+{% macro psmf_format_toolbar(id) -%}
+    <div class="psmf-format-toolbar" id="{{ id }}-toolbar" role="group" aria-label="Форматирование текста" hidden>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-psmf-format="bold" title="Полужирный" aria-label="Полужирный"><i data-lucide="bold" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-psmf-format="italic" title="Курсив" aria-label="Курсив"><i data-lucide="italic" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-psmf-format="heading" title="Подзаголовок" aria-label="Подзаголовок"><i data-lucide="heading" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-psmf-format="bullet" title="Маркированный список" aria-label="Маркированный список"><i data-lucide="list" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-psmf-format="number" title="Нумерованный список" aria-label="Нумерованный список"><i data-lucide="list-ordered" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-outline-secondary btn-sm psmf-format-preview-button" data-psmf-preview-toggle aria-pressed="false" aria-controls="{{ id }}-preview">Предпросмотр</button>
+    </div>
+{%- endmacro %}
+
+{% macro psmf_docx_picker(id) -%}
+    <span class="psmf-docx-import" id="{{ id }}-docx" data-csrf="{{ csrf_token(request) }}">
+        <button type="button" class="btn btn-outline-secondary btn-sm psmf-docx-button" title="Загрузить DOCX" aria-label="Загрузить DOCX">
+            <i data-lucide="file-up" aria-hidden="true"></i><span>Загрузить DOCX</span>
+        </button>
+        <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+        <span class="psmf-docx-feedback" role="status" hidden></span>
+    </span>
+{%- endmacro %}
+
+{% macro psmf_text_editor(content, id, label, rows, required=false, inline_toolbar=true) -%}
+<div class="psmf-source-editor" data-psmf-source-editor>
+    <label class="{{ 'form-label' if inline_toolbar else 'visually-hidden' }}" id="{{ id }}-label" for="{{ id }}">{{ label }}</label>
+    <div class="psmf-import-notice" data-psmf-import-notice role="status" hidden>
+        <i data-lucide="info" aria-hidden="true"></i>
+        <div>
+            <strong>Текст из Word загружен</strong>
+            <div>Проверьте перенесённый текст и нажмите <strong>«Сохранить»</strong>.</div>
+            <ul data-psmf-import-warnings hidden></ul>
+        </div>
+    </div>
+    {% if inline_toolbar %}{{ psmf_format_toolbar(id) }}{% endif %}
+    <input type="hidden" name="formatted" value="{{ 'true' if content is psmf_formatted else 'false' }}">
+    <textarea class="form-control psmf-source-input" name="content" id="{{ id }}" rows="{{ rows }}"{% if required %} required{% endif %}>{{ content|psmf_source }}</textarea>
+    <div class="form-control psmf-rich-input" style="--psmf-editor-rows: {{ rows }}" contenteditable="true"
+         role="textbox" aria-multiline="true" aria-labelledby="{{ id }}-label"{% if required %} aria-required="true"{% endif %}
+         data-psmf-rich-input hidden></div>
+    <div class="psmf-source-preview raw-text" id="{{ id }}-preview" data-psmf-source-preview hidden></div>
+</div>
+{%- endmacro %}

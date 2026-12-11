@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% block title %}{{ _('Partner Reconciliation') }} - {{ _('PV System') }}{% endblock %}
 {% set has_result = preview or reconciliation %}
 {% set selected_partner = reconciliation.partner if reconciliation else (preview.partner if preview else none) %}
@@ -58,13 +59,18 @@
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
     <div>
         <h1 class="h3 mb-1">Форма сверки с партнёром</h1>
-        <div class="text-secondary small">Выберите партнёра и период — препараты и контакт будут подставлены автоматически.</div>
+        <div class="text-secondary small" data-help-hint>Выберите партнёра и период — препараты и контакт будут подставлены автоматически.</div>
     </div>
+    <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary btn-sm icon-button" href="/journals/reconciliation">
+        <i data-lucide="list"></i><span>Журнал сверки</span>
+    </a>
     {% if latest_reconciliation %}
     <a class="btn btn-outline-secondary btn-sm icon-button" href="/partner-reconciliation?reconciliation_id={{ latest_reconciliation.id }}">
         <i data-lucide="history"></i><span>Последняя сверка</span>
     </a>
     {% endif %}
+    </div>
 </div>
 
 {% if message %}<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>{% endif %}
@@ -124,17 +130,7 @@
         {% else %}
         <form id="reconciliation-main-form" method="get" action="/partner-reconciliation">
             <div class="mb-3">
-                <label class="form-label" for="reconciliation-partner">Партнёр</label>
-                <select class="form-select" id="reconciliation-partner" name="partner_id" required>
-                    <option value="" disabled {% if not selected_partner_id %}selected{% endif %}>Выберите партнёра</option>
-                    {% for partner in partners %}
-                    <option
-                        value="{{ partner.id }}"
-                        data-frequency="{{ partner.reconciliation_frequency }}"
-                        {% if selected_partner_id == partner.id %}selected{% endif %}
-                    >{{ partner.partner_name }} · {{ 'ежемесячно' if partner.reconciliation_frequency == 'monthly' else 'ежеквартально' }}</option>
-                    {% endfor %}
-                </select>
+                {{ partner_picker(partners, 'reconciliation-partner', 'partner_id', 'Партнёр', 'Выберите партнёра', selected_partner_id, required=true, remember=true, reconciliation=true) }}
                 {% if not partners %}<div class="form-text text-warning">Нет партнёров с настроенной сверкой.</div>{% endif %}
             </div>
 

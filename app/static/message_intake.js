@@ -18,6 +18,10 @@ document.addEventListener('DOMContentLoaded', function () {
         const routeLabels = {quality: 'Качество', other: 'Другое', medical: 'Медицинский запрос', pv: 'НЯ и особые ситуации'};
         const registered = form.dataset.registered === 'true';
         const packageDraft = form.dataset.e2bDraft === 'true';
+        const messageAlert = one('[data-message-duplicates]');
+        const messageCheck = one('[data-check-message]');
+        const stepStatus = one('[data-intake-step-status]');
+        let messageMatches = all('[data-message-match-id]').map(row => row.dataset.messageMatchId).sort().join(',');
         const reporterBlock = one('[data-reporter-fields]');
         const reporterHome = one('[data-reporter-home]');
         const reporterPVHome = one('[data-reporter-pv-home]');
@@ -90,17 +94,12 @@ document.addEventListener('DOMContentLoaded', function () {
                 const kind = select.dataset.intakeProducts;
                 if (field(kind + '_products_overridden').value !== 'true') {
                     Array.from(select.options).forEach(option => { option.selected = ids.includes(option.value); });
+                    select.dispatchEvent(new Event('medicine-picker:refresh'));
                 }
             });
         };
         const updateDue = () => {
-            if (field('medical_due_manual').value !== 'true') {
-                const date = new Date(field('received_date').value + 'T00:00:00Z');
-                if (Number.isFinite(date.getTime())) {
-                    date.setUTCDate(date.getUTCDate() + 30);
-                    field('medical_due_date').value = date.toISOString().slice(0, 10);
-                } else field('medical_due_date').value = '';
-            }
+            field('medical_due_manual').value = 'true';
         };
         const render = () => {
             const active = selected();
@@ -182,7 +181,7 @@ document.addEventListener('DOMContentLoaded', function () {
         routeProducts.forEach(select => select.addEventListener('change', () => { field(select.dataset.intakeProducts + '_products_overridden').value = 'true'; }));
         field('received_date').addEventListener('change', updateDue);
         field('medical_due_date').addEventListener('input', () => { field('medical_due_manual').value = 'true'; });
-        one('[data-reset-medical-due]').addEventListener('click', () => { field('medical_due_manual').value = 'false'; updateDue(); });
+        one('[data-reset-medical-due]').addEventListener('click', () => { field('medical_due_date').value = ''; updateDue(); });
         ['pv_special', 'pv_seriousness'].forEach(name => field(name)?.addEventListener('change', render));
         all('[name="quality_complaints"], [name="quality_materials"], [name="pv_special_types"]').forEach(input => input.addEventListener('change', showConditional));
         all('input, select, textarea').forEach(input => input.addEventListener('invalid', () => {
@@ -192,21 +191,29 @@ document.addEventListener('DOMContentLoaded', function () {
             if (input.name.startsWith('sender_')) { senderExpanded = true; showPeople(); }
         }));
 
-        const reasonLabels = {content: 'совпадает содержание', file: 'совпадает содержимое файла', date: 'совпадает дата', sender: 'совпадают данные передавшего', products: 'совпадают ЛП', email: 'совпадает email', phone: 'совпадает телефон', name_partner: 'совпадают имя и организация'};
+        const reasonLabels = {...JSON.parse(messageAlert.dataset.reasonLabels), email: 'совпадает email', phone: 'совпадает телефон', name_partner: 'совпадают имя и организация'};
         const renderMatches = (type, matches) => {
-            const alert = one(type === 'messages' ? '[data-message-duplicates]' : '[data-contact-duplicates]');
+            const isMessage = type === 'messages';
+            const alert = isMessage ? messageAlert : one('[data-contact-duplicates]');
             const list = one(type === 'messages' ? '[data-message-duplicate-list]' : '[data-contact-duplicate-list]');
+            if (isMessage) {
+                const currentMatches = matches.map(item => item.id).sort().join(',');
+                if (currentMatches !== messageMatches) field('allow_duplicate_message').checked = false;
+                messageMatches = currentMatches;
+            }
             list.replaceChildren();
             alert.hidden = !matches.length;
             matches.forEach(item => {
                 const line = document.createElement('div');
                 line.className = 'mt-2';
                 const link = document.createElement('a');
-                link.href = type === 'messages' ? '/safety-reports/' + encodeURIComponent(item.id) + '/intake' : '/contract-contacts/' + encodeURIComponent(item.id);
+                link.href = isMessage ? item.url : '/contract-contacts/' + encodeURIComponent(item.id);
                 link.target = '_blank'; link.rel = 'noopener';
                 link.textContent = item.number || item.label || item.name;
-                line.append(link, document.createTextNode(' — ' + item.reasons.map(reason => reasonLabels[reason] || reason).join(', ')));
-                if (type === 'contacts') {
+                const details = item.reasons.map(reason => reasonLabels[reason] || reason).join(', ');
+                const date = item.received_date ? ' · ' + item.received_date.split('-').reverse().join('.') : '';
+                line.append(link, document.createTextNode(date + ' · ' + details));
+                if (!isMessage) {
                     contacts.set(item.id, item);
                     const button = document.createElement('button');
                     button.type = 'button'; button.className = 'btn btn-sm btn-outline-primary ms-2';
@@ -234,13 +241,16 @@ document.addEventListener('DOMContentLoaded', function () {
             const body = new FormData();
             ['csrf', 'report_id', 'received_date', 'raw_text', 'original_text', 'sender_name', 'sender_email', 'sender_phone', 'partner_id'].forEach(name => body.append(name, field(name).value));
             const fileInputs = all('input[type="file"]');
-            const files = fileInputs.flatMap(input => Array.from(input.files || []));
-            const unchanged = registered && (field('original_text').value || field('raw_text').value).normalize('NFKC').trim() === initialContent && !files.length;
-            if (unchanged) body.append('skip_messages', 'true');
-            if (withFiles && window.crypto?.subtle) {
-                for (const file of files) {
-                    const hash = await window.crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-                    body.append('checksums', Array.from(new Uint8Array(hash)).map(byte => byte.toString(16).padStart(2, '0')).join(''));
+            const hasFiles = fileInputs.some(input => input.files?.length);
+            const unchangedDraft = packageDraft && (field('original_text').value || field('raw_text').value).normalize('NFKC').trim() === initialContent && !hasFiles;
+            const checkMessages = !unchangedDraft && (withFiles || !hasFiles);
+            if (!checkMessages) body.append('skip_messages', 'true');
+            if (withFiles) {
+                for (const input of fileInputs) for (const file of input.files || []) {
+                    if (window.crypto?.subtle) {
+                        const hash = await window.crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+                        body.append('checksums', Array.from(new Uint8Array(hash)).map(byte => byte.toString(16).padStart(2, '0')).join(''));
+                    } else body.append(input.name, file);
                 }
             }
             const response = await fetch('/safety-reports/check-duplicates', {method: 'POST', body, credentials: 'same-origin'});
@@ -248,7 +258,8 @@ document.addEventListener('DOMContentLoaded', function () {
             const result = await response.json();
             if (currentRevision !== revision || request !== duplicateRequest) throw new Error('Duplicate check is stale');
             result.contacts = result.contacts.filter(item => item.id !== field('sender_contact_id').value);
-            renderMatches('messages', result.messages); renderMatches('contacts', result.contacts);
+            if (checkMessages) renderMatches('messages', result.messages);
+            renderMatches('contacts', result.contacts);
             field('allow_duplicate_contact').closest('label').hidden = result.contact_separate_allowed === false;
             return result;
         };
@@ -259,13 +270,40 @@ document.addEventListener('DOMContentLoaded', function () {
             if (!relevant(event.target.name)) return;
             delete form.dataset.duplicateChecked;
             field('allow_duplicate_message').checked = false;
+            stepStatus.textContent = '';
             if (event.target.name.startsWith('sender_') || event.target.name === 'partner_id') field('allow_duplicate_contact').checked = false;
             clearTimeout(liveTimer);
-            if (field('raw_text').value.trim() || field('sender_email').value || field('sender_phone').value || field('sender_name').value) {
+            if (field('raw_text').value.trim() || field('original_text').value.trim() || field('sender_email').value || field('sender_phone').value || field('sender_name').value) {
                 liveTimer = setTimeout(() => { if (!checking) checkDuplicates(false).catch(() => {}); }, 650);
             }
         };
         form.addEventListener('input', invalidate); form.addEventListener('change', invalidate);
+        if (messageCheck) {
+            messageCheck.hidden = false;
+            messageCheck.addEventListener('click', async () => {
+                if (checking) return;
+                if (!field('raw_text').value.trim() && !field('original_text').value.trim() &&
+                    !all('input[type="file"]').some(input => input.files?.length)) {
+                    stepStatus.textContent = 'Введите текст сообщения или прикрепите файл.';
+                    return;
+                }
+                clearTimeout(liveTimer);
+                checking = true;
+                messageCheck.disabled = true;
+                stepStatus.textContent = 'Проверяем возможные дубли…';
+                const currentRevision = revision;
+                try {
+                    const result = await checkDuplicates(true);
+                    stepStatus.textContent = result.messages.length ? 'Проверьте найденные совпадения.' : 'Совпадений по тексту и файлам не найдено.';
+                    if (result.messages.length) messageAlert.focus();
+                } catch (_) {
+                    if (currentRevision === revision) stepStatus.textContent = 'Проверка недоступна. Повторите попытку.';
+                } finally {
+                    checking = false;
+                    messageCheck.disabled = false;
+                }
+            });
+        }
         form.addEventListener('submit', async event => {
             const button = event.submitter;
             if (button?.value === 'handoff' && form.dataset.handoffConfirmed !== 'true') {
@@ -281,35 +319,42 @@ document.addEventListener('DOMContentLoaded', function () {
                 const sequence = ['registration', 'directions', ...active];
                 field('next_step').value = sequence[sequence.indexOf(step) + 1] || step;
             } else field('next_step').value = registered ? step : 'directions';
-            if (form.dataset.duplicateChecked === 'true') return;
+            if (form.dataset.duplicateChecked === 'true') {
+                delete form.dataset.duplicateChecked;
+                return;
+            }
             event.preventDefault(); event.stopPropagation();
             if (checking) return;
             checking = true;
             clearTimeout(liveTimer);
             const currentRevision = revision;
-            one('[data-intake-step-status]').textContent = 'Проверяем возможные дубли…';
-            let blocked = false;
+            stepStatus.textContent = 'Проверяем возможные дубли…';
+            let messageBlocked = false;
+            let contactBlocked = false;
             try {
                 const result = await checkDuplicates(true);
-                blocked = (result.messages.length && !field('allow_duplicate_message').checked) ||
-                    (result.contacts.length && field('save_sender_contact')?.checked &&
-                     (!field('allow_duplicate_contact').checked || result.contact_separate_allowed === false) && !contacts.has(field('sender_contact_id').value));
+                messageBlocked = result.messages.length > 0 && !field('allow_duplicate_message').checked;
+                contactBlocked = result.contacts.length > 0 && field('save_sender_contact')?.checked &&
+                    (!field('allow_duplicate_contact').checked || result.contact_separate_allowed === false) && !contacts.has(field('sender_contact_id').value);
             } catch (_) {
                 // The authoritative check still runs inside the saving transaction.
             } finally {
                 checking = false;
             }
-            one('[data-intake-step-status]').textContent = blocked ? 'Проверьте найденные совпадения перед сохранением.' : '';
             if (currentRevision !== revision) {
                 delete form.dataset.handoffConfirmed;
-                one('[data-intake-step-status]').textContent = 'Сведения изменились во время проверки. Сохраните ещё раз.';
+                stepStatus.textContent = 'Сведения изменились во время проверки. Сохраните ещё раз.';
                 return;
             }
-            if (blocked) delete form.dataset.handoffConfirmed;
-            if (!blocked) {
-                form.dataset.duplicateChecked = 'true';
-                form.requestSubmit(button);
+            if (messageBlocked || contactBlocked) {
+                delete form.dataset.handoffConfirmed;
+                stepStatus.textContent = 'Проверьте найденные совпадения перед сохранением.';
+                if (messageBlocked) messageAlert.focus();
+                return;
             }
+            stepStatus.textContent = '';
+            form.dataset.duplicateChecked = 'true';
+            form.requestSubmit(button ?? undefined);
         });
         inheritProducts(); updateDue(); render();
     });

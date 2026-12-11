@@ -1,0 +1,16 @@
+{% set is_russian = request.state.lang == 'ru' %}
+<form method="post" action="{{ url_for('contract_import_preview') }}" enctype="multipart/form-data" class="row g-3 align-items-end">
+    <div class="col-lg-6">
+        <label class="form-label" for="import_file">{{ 'Импортный JSON' if is_russian else 'Import JSON file' }}</label>
+        <input class="form-control" id="import_file" name="import_file" type="file" accept="application/json,.json" required>
+    </div>
+    <div class="col-lg-6 d-flex flex-wrap gap-2">
+        <button class="btn btn-primary icon-button" type="submit"><i data-lucide="upload"></i><span>{{ 'Загрузить и проверить' if is_russian else 'Upload and review' }}</span></button>
+        {% if show_gpt_package %}
+        <a class="btn btn-outline-primary icon-button" href="{{ url_for('download_gpt_package') }}"><i data-lucide="archive"></i><span>{{ _('Download') }} ZIP</span></a>
+        {% endif %}
+    </div>
+</form>
+{% if uploaded_filename %}
+<div class="form-text">{{ 'Загружен' if is_russian else 'Uploaded' }}: {{ uploaded_filename }}</div>
+{% endif %}

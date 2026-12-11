@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_psmf_source_table.html" import psmf_backlink %}
 {% from "_contract_contact_fields.html" import full_name, participation_label, contact_form_fields with context %}
 {% from "_immutable_documents.html" import immutable_documents_block with context %}
 {% block title %}{{ full_name(contact) }} - {{ _('Contact card') }}{% endblock %}
@@ -64,6 +65,7 @@
     {% endif %}
 </section>
 
+{{ psmf_backlink(contact.partner_id, 'Приложение А-3') }}
 {{ immutable_documents_block(documents, 'PartnerResponsiblePerson', contact.id, contact.partner_id, 'Приложение А-3', 'PARTNER_SPECIFIC', '/contract-contacts/' ~ contact.id, 'Нередактируемые документы ответственного лица партнера', context_version=contact.version) }}
 {% if contact_edit_mode %}
 <script src="{{ url_for('static', path='contact_forms.js') }}"></script>

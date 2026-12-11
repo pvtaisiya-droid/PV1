@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Add product') }} - {{ _('PV System') }}{% endblock %}
+
+{% block content %}
+{% set partner_query = '?partner_id=' ~ (values.get('mah_partner_id', '')|urlencode) if values.get('mah_partner_id') else '' %}
+<header class="product-setup-header mb-3">
+    <nav aria-label="{{ _('Breadcrumb') }}">
+        <a href="/products{{ partner_query }}">{{ _('Products') }}</a>
+        <span aria-hidden="true"> / </span>{{ _('New product') }}
+    </nav>
+    <h1 class="mb-0">{{ _('Add product') }}</h1>
+</header>
+{% if message %}<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>{% endif %}
+{% if validation %}<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>{% endif %}
+
+{% include "_product_setup_steps.html" %}
+{% endblock %}

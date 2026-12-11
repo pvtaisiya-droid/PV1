@@ -1,0 +1,44 @@
+{% macro scope_label(document) %}
+    {% if document.country_code %}{{ document.country_code }}{% endif %}
+    {% if document.registration %}{% if document.country_code %} · {% endif %}РУ {{ document.registration.registration_number }}{% endif %}
+    {% if not document.country_code and not document.registration %}Без привязки к стране и РУ{% endif %}
+{% endmacro %}
+
+{% macro file_links(revision) %}
+    {% for file in revision.files %}
+    <a class="me-2" href="/documents/{{ file.document_version.attachment_id }}/download">{{ file.document_version.file_name }}</a>
+    {% endfor %}
+{% endmacro %}
+
+{% macro revision_fields(statuses, prefix) %}
+    <div class="col-sm-4 col-xl-2">
+        <label class="form-label" for="{{ prefix }}-label">Редакция</label>
+        <input id="{{ prefix }}-label" class="form-control" name="label" maxlength="50" placeholder="Автоматический номер">
+    </div>
+    <div class="col-sm-4 col-xl-2">
+        <label class="form-label" for="{{ prefix }}-status">Статус</label>
+        <select id="{{ prefix }}-status" class="form-select" name="revision_status">
+            {% for key, status in statuses.items() %}<option value="{{ key }}">{{ status }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="col-sm-4 col-xl-2">
+        <label class="form-label" for="{{ prefix }}-from">Действует с</label>
+        <input id="{{ prefix }}-from" class="form-control" name="effective_from" type="date">
+    </div>
+    <div class="col-sm-4 col-xl-2">
+        <label class="form-label" for="{{ prefix }}-until">Действует по</label>
+        <input id="{{ prefix }}-until" class="form-control" name="effective_until" type="date">
+    </div>
+    <div class="col-sm-8 col-xl-4">
+        <label class="form-label" for="{{ prefix }}-source">Источник</label>
+        <input id="{{ prefix }}-source" class="form-control" name="source" maxlength="255">
+    </div>
+    <div class="col-md-6">
+        <label class="form-label" for="{{ prefix }}-changes">Изменения по безопасности</label>
+        <textarea id="{{ prefix }}-changes" class="form-control" name="change_summary" rows="2" maxlength="12000"></textarea>
+    </div>
+    <div class="col-md-6">
+        <label class="form-label" for="{{ prefix }}-files">Файлы Word и PDF</label>
+        <input id="{{ prefix }}-files" class="form-control" type="file" name="files" accept=".doc,.docx,.pdf" multiple required>
+    </div>
+{% endmacro %}

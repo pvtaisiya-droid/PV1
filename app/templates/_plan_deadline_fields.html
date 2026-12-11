@@ -1,0 +1,35 @@
+<div data-plan-deadline>
+    <div class="mb-3">
+        <label class="form-label" for="plan-due-precision">Как известен срок</label>
+        <select class="form-select" id="plan-due-precision" name="due_precision">
+            {% for code, label in [('date', 'Точная дата'), ('month', 'Ориентировочный месяц'), ('quarter', 'Ориентировочный квартал')] %}
+            <option value="{{ code }}"{% if code == values.get('due_precision', 'date') %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div data-deadline-fields="date">
+        <label class="form-label" for="task-due">Дата события</label>
+        <input class="form-control" id="task-due" name="due_date" type="date" value="{{ values.get('due_date') or '' }}">
+    </div>
+    <div data-deadline-fields="month">
+        <label class="form-label" for="plan-due-month">Месяц и год</label>
+        <input class="form-control" id="plan-due-month" name="due_month" type="month" value="{{ values.get('due_month') or '' }}">
+    </div>
+    <div data-deadline-fields="quarter">
+        <div class="row g-2">
+            <div class="col">
+                <label class="form-label" for="plan-due-quarter">Квартал</label>
+                <select class="form-select" id="plan-due-quarter" name="due_quarter">
+                    <option value="">Выберите квартал</option>
+                    {% for quarter in range(1, 5) %}
+                    <option value="{{ quarter }}"{% if values.get('due_quarter') == quarter %} selected{% endif %}>{{ quarter }} квартал</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col">
+                <label class="form-label" for="plan-due-year">Год</label>
+                <input class="form-control" id="plan-due-year" name="due_year" type="number" min="1" max="9999" value="{{ values.get('due_year') or '' }}">
+            </div>
+        </div>
+    </div>
+</div>

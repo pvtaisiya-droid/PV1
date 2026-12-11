@@ -1,13 +1,16 @@
 {% extends "base.html" %}
+{% from "_psmf_source_table.html" import psmf_backlink %}
 {% from "_product_fields.html" import contract_label, substance_badges, dosage_form_label with context %}
 {% from "_immutable_documents.html" import immutable_documents_block with context %}
 {% block title %}{{ product.product_name }} — {{ _('Product card') }}{% endblock %}
+{% block body_class %}{% if not (edit_mode and (has_permission('edit') or has_permission('manage_reference_data'))) %}pv-product-card-page{% endif %}{% endblock %}
 {% block content %}
 {% set can_edit = has_permission('edit') or has_permission('manage_reference_data') %}
 {% set product_edit_mode = edit_mode and can_edit %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-    <div><div class="text-secondary small">{{ _('Product card') }}</div><h1 class="h3 mb-1">{{ product.product_name }}</h1></div>
+    <div><div class="text-secondary small">{{ _('Product card') }} · {{ _('Russian trade name') }}</div><h1 class="h3 mb-1">{{ product.product_name }}</h1></div>
     <div class="d-flex flex-wrap gap-2">
+        {{ psmf_backlink(psmf_partner_id, 'Приложение З-1') }}
         <a class="btn btn-outline-secondary btn-sm icon-button" href="/products"><i data-lucide="arrow-left"></i><span>{{ _('Products') }}</span></a>
         {% if product_edit_mode %}
         <a class="btn btn-outline-secondary btn-sm icon-button" href="/products/{{ product.id }}"><i data-lucide="eye"></i><span>{{ _('View') }}</span></a>
@@ -21,14 +24,13 @@
 {% if validation %}<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>{% endif %}
 {% if product_edit_mode %}
 <section class="surface mb-4"><h2 class="h6 section-title">{{ _('Edit') }}</h2>{% include "_product_edit_form.html" %}</section>
-{% endif %}
 <section class="surface mb-4">{% include "_product_card_content.html" %}</section>
 <section class="surface" id="product-contracts-{{ product.id }}">
     <h2 class="h6 section-title">{{ _('Contracts') }}</h2>
     <div class="product-contract-list">
     {% for link in product.contract_links if not link.is_deleted and link.contract and not link.contract.is_deleted %}
         <div class="product-contract-entry">
-            <div><strong>{{ contract_label(link.contract) }}</strong><div class="text-secondary small">{{ _('Valid until') }}: {{ link.contract.valid_until }}</div></div>
+            <div><strong>{{ contract_label(link.contract) }}</strong><div class="text-secondary small">{% if link.contract.valid_until %}{{ _('Valid until') }}: {{ link.contract.valid_until }}{% else %}{{ _('No end date') }}{% endif %}</div></div>
             {% if product_edit_mode %}
             <form method="post" action="/products/{{ product.id }}/contract-links/{{ link.contract.id }}/delete">
                 <input type="hidden" name="detail_form" value="true">
@@ -43,6 +45,10 @@
     {% endfor %}
     </div>
     {% if product_edit_mode %}
+    {% if card_partner %}
+    <p class="small text-secondary mb-1">{{ _('DRA') }} · <a href="/partners/{{ card_partner.id }}">{{ card_partner.partner_name }}</a></p>
+    {% endif %}
+    {% if contracts %}
     <form class="row g-2 align-items-end mt-3" method="post" action="/products/{{ product.id }}/contract-links">
         <input type="hidden" name="detail_form" value="true">
         <input type="hidden" name="expected_version" value="{{ product.version }}">
@@ -56,6 +62,17 @@
         </div>
         <div class="col-md-3"><button class="btn btn-primary icon-button" type="submit"><i data-lucide="link"></i><span>{{ _('Link contract') }}</span></button></div>
     </form>
+    {% elif not card_partner %}
+    <p class="small text-secondary mb-0">{{ _('Select a partner before linking a contract.') }}</p>
+    {% else %}
+    <p class="small text-secondary mb-0">{{ _('No agreements for this partner.') }}</p>
+    {% endif %}
     {% endif %}
 </section>
+<script src="{{ url_for('static', path='product_new.js') }}?v=2" defer></script>
+<script src="{{ url_for('static', path='international_registration_date.js') }}"></script>
+<script defer src="{{ url_for('static', path='registration_replacement.js') }}?v=3"></script>
+{% else %}
+{% include "_product_card_overview.html" %}
+{% endif %}
 {% endblock %}

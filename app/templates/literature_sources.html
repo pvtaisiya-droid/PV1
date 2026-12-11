@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_workflow.html" import navigation %}
+{% set ru = request.state.lang == 'ru' %}
+{% set title = 'Справочник источников' if ru else 'Source directory' %}
+{% block title %}{{ title }} - {{ _('PV System') }}{% endblock %}
+{% block body_class %}lit-monitoring-page{% endblock %}
+
+{% macro source_fields(source=none) -%}
+<form class="row g-2 align-items-start" action="/literature-monitoring/sources" method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+    {% if source %}
+        <input type="hidden" name="source_id" value="{{ source.id }}">
+        <input type="hidden" name="version" value="{{ source.version }}">
+    {% else %}
+        <label class="col-md-4">{{ _('Name') }}
+            <input class="form-control form-control-sm" name="name" maxlength="255" required>
+        </label>
+    {% endif %}
+    <label class="col-md-4">{{ 'Ссылка на источник' if ru else 'Source link' }}
+        <input class="form-control form-control-sm" name="url" type="url" maxlength="1000" value="{{ source.url or '' if source else '' }}">
+    </label>
+    <label class="col-md-4">{{ 'Группа' if ru else 'Group' }}
+        <select class="form-select form-select-sm" name="category">
+            {% for value, label in categories.items() %}
+            <option value="{{ value }}" {% if value == (source.category if source else 'literature') %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label class="col-12">{{ 'Разделы, по одному на строку' if ru else 'Sections, one per line' }}
+        <textarea class="form-control form-control-sm" name="sections" rows="3" maxlength="4000">{{ source.sections|join('\n') if source else '' }}</textarea>
+    </label>
+    <div class="col-auto"><button class="btn btn-primary btn-sm" type="submit">{{ _('Save') }}</button></div>
+</form>
+{%- endmacro %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='workflow.css') }}?v=20261130">
+<link rel="stylesheet" href="{{ url_for('static', path='literature_weekly.css') }}?v=20261206">
+<section class="lit-weekly">
+    <header class="workflow-heading">
+        <h1>{{ title }}</h1>
+    </header>
+    {{ navigation(workspace_tabs) }}
+    {% if validation %}<div class="alert alert-danger mt-3" role="alert">{{ validation }}</div>{% endif %}
+    <p class="form-text mt-3">{{ 'Проверка обновлений доступна каждую неделю.' if ru else 'Updates can be checked each week.' }}</p>
+    {% if can_edit %}
+    <details class="surface mb-3">
+        <summary class="fw-semibold">{{ 'Добавить источник' if ru else 'Add source' }}</summary>
+        <div class="mt-2">{{ source_fields() }}</div>
+    </details>
+    {% endif %}
+    {% for category, label in categories.items() %}
+    <h2 class="h6 mt-3">{{ label }}</h2>
+    <div class="lit-journal">
+        {% for source in sources if source.category == category %}
+        <details class="px-3 py-2 border-bottom">
+            <summary><strong>{{ source.name }}</strong></summary>
+            <div class="mt-2">
+                {% if source.url %}<a href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ 'Открыть источник' if ru else 'Open source' }}</a>{% endif %}
+                {% if source.sections %}
+                <ul class="mt-1 mb-1">{% for section in source.sections %}<li>{{ section }}</li>{% endfor %}</ul>
+                {% endif %}
+                {% if can_edit %}
+                <details class="mt-2">
+                    <summary>{{ _('Edit') }}</summary>
+                    <div class="mt-2">{{ source_fields(source) }}</div>
+                </details>
+                {% endif %}
+            </div>
+        </details>
+        {% endfor %}
+    </div>
+    {% endfor %}
+</section>
+{% endblock %}

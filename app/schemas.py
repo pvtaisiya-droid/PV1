@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.message_directions import MessageDirection, ResolvedMessageDirection
 
@@ -52,14 +52,22 @@ class RolePermissionsUpdate(BaseModel):
     permission_ids: list[str] = Field(default_factory=list)
 
 
+PARTNER_STATUS_OPTIONS = ("fn", "archive")
+
+
 class PartnerBase(BaseModel):
     partner_code: str
     partner_name: str
-    partner_type: Literal["archive", "fn", "registration_in_progress"] = "fn"
+    partner_type: Literal["fn", "archive"] = "fn"
     reconciliation_frequency: Literal["monthly", "quarterly", "not_conducted"] = (
         "not_conducted"
     )
     address: str | None = None
+
+    @field_validator("partner_type", mode="before")
+    @classmethod
+    def normalize_legacy_partner_status(cls, value):
+        return "fn" if value == "registration_in_progress" else value
 
 
 class PartnerCreate(PartnerBase):
@@ -84,7 +92,13 @@ class SubstanceBase(BaseModel):
 
 
 class SubstanceCreate(SubstanceBase):
-    pass
+    international_registration_dates: list[date] | None = None
+
+
+class SubstanceRegistrationDateRead(ORMModel):
+    id: str
+    registration_date: date
+
 
 
 class SubstanceRead(SubstanceBase, ORMModel):
@@ -92,6 +106,7 @@ class SubstanceRead(SubstanceBase, ORMModel):
     id: str
     created_at: datetime
     updated_at: datetime
+    international_registration_dates: list[SubstanceRegistrationDateRead] = Field(default_factory=list)
 
 
 class DosageFormBase(BaseModel):
@@ -112,10 +127,17 @@ class DosageFormRead(DosageFormBase, ORMModel):
     row_version: int
 
 
+class ForeignTradeName(BaseModel):
+    country: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=255)
+
+
 class ProductBase(BaseModel):
     product_code: str | None = None
     product_name: str
     product_name_normalized: str | None = None
+    product_name_en: str | None = Field(default=None, max_length=255)
+    foreign_trade_names: list[ForeignTradeName] = Field(default_factory=list)
     dosage_form: str | None = None
     dosage_form_id: int | None = None
     strength: str | None = None
@@ -127,11 +149,14 @@ class ProductBase(BaseModel):
     comment: str | None = None
     is_company_product: bool = True
     is_active: bool = True
+    international_registration_date_id: str | None = None
 
 
 class ProductCreate(ProductBase):
     active_substance: str | None = None
     active_substance_id: str | None = None
+    rmp_not_previously_developed: bool = False
+    psur_not_previously_developed: bool = False
 
 
 class ProductRead(ProductBase, ORMModel):
@@ -140,6 +165,9 @@ class ProductRead(ProductBase, ORMModel):
     dosage_form_ref: DosageFormRead | None = None
     dosage_form_name_ru: str | None = None
     dosage_form_name_en: str | None = None
+    international_registration_date: date | None = None
+    rmp_not_previously_developed: bool
+    psur_not_previously_developed: bool
     created_at: datetime
     updated_at: datetime
 
@@ -147,6 +175,7 @@ class ProductRead(ProductBase, ORMModel):
 class ProductRegistrationCertificateBase(BaseModel):
     product_id: str
     registration_number: str
+    replaces_registration_id: str | None = None
     registration_date: date | None = None
     valid_until: date | None = None
     status: str = "active"
@@ -211,7 +240,7 @@ class ContractBase(BaseModel):
     ] = "pharmacovigilance_agreement"
     contract_number: str
     contract_date: date
-    valid_until: date
+    valid_until: date | None
 
     @model_validator(mode="after")
     def normalize_product_ids(self):
@@ -228,7 +257,9 @@ class ContractBase(BaseModel):
 
 
 class ContractCreate(ContractBase):
-    pass
+    content_kind: str | None = None
+    subject: str | None = None
+    financial_terms: str | None = None
 
 
 class ContractUpdate(ContractBase):
@@ -236,6 +267,10 @@ class ContractUpdate(ContractBase):
 
 
 class ContractRead(ContractBase, ORMModel):
+    content_kind: str | None = None
+    content_kinds: list[str] = Field(default_factory=list)
+    subject: str | None = None
+    financial_terms: str | None = None
     version: int
     id: str
     is_current: bool
@@ -834,6 +869,9 @@ class SubmissionRead(SubmissionCreate, ORMModel):
     version: int
     created_at: datetime
     updated_at: datetime
+    psur_report_number: int | None = None
+    psur_version_number: int | None = None
+    psur_ais_number: str | None = None
 
 
 class SubmissionStatusUpdate(BaseModel):
@@ -865,8 +903,19 @@ class PSURPlanCreate(PSURPlanBase):
     pass
 
 
+class PSURArchivedPlanCreate(PSURPlanBase):
+    reporting_period_start: date | None = None
+    reporting_period_end: date | None = None
+    data_lock_point: date | None = None
+    status: Literal["archived"] = "archived"
+
+
 class PSURPlanRead(PSURPlanBase, ORMModel):
     id: str
+    reporting_period_start: date | None
+    reporting_period_end: date | None
+    data_lock_point: date | None
+    international_registration_date: date | None = None
     version: int
     created_by: str | None = None
     created_at: datetime
@@ -992,6 +1041,8 @@ class TaskCreate(BaseModel):
     status: str = "new"
     priority: str = "normal"
     due_date: date | None = None
+    plan_event_type: Literal["audit", "inspection"] | None = None
+    due_precision: Literal["month", "quarter"] | None = None
     assigned_to_user_id: str | None = None
     responsible_person: str | None = None
     related_entity_type: str | None = None
@@ -1143,7 +1194,8 @@ class LiteratureMonitoringPlanCreate(BaseModel):
     product_ids: list[str] = Field(default_factory=list)
     active_substance_id: str | None = None
     monitoring_sources: str
-    frequency: Literal["weekly", "monthly", "quarterly", "on_demand"] = "monthly"
+    separate_forms: bool = False
+    frequency: Literal["weekly", "monthly", "quarterly", "on_demand"] = "weekly"
     search_strategy: str | None = None
     keywords: str | None = None
     territory: str | None = None

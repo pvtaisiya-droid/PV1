@@ -1,10 +1,37 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker, dra_option, dra_archive_toggle with context %}
 {% from "_immutable_documents.html" import immutable_documents_block with context %}
-{% block title %}Нередактируемые документы - {{ _('PV System') }}{% endblock %}
+{% block title %}{{ _('Document Register') }} - {{ _('PV System') }}{% endblock %}
+
+{% macro related_document_object(id, label, selected_id='', selected_type='', remember=false) %}
+{% set include_archived = (remember and request.query_params.get('include_archived_related') == 'true') or
+    (selected_type == 'Partner' and partners|selectattr('id', 'equalto', selected_id)|selectattr('partner_type', 'equalto', 'archive')|list) %}
+<div data-dra-picker>
+    <label class="form-label" for="{{ id }}">{{ label }}</label>
+    <select class="form-select form-select-sm" id="{{ id }}" name="related_object_id"
+            data-dra-select data-version-field="expected_related_version" data-type-field="related_object_type">
+        <option value="">Нет</option>
+        {% for kind, records, name in [('Case', cases, 'case_number'), ('Product', products, 'product_name'), ('Contract', contracts, 'contract_number'), ('Employee', employees, 'full_name')] %}
+        {% for row in records %}
+        <option value="{{ row.id }}" data-type="{{ kind }}" data-version="{{ row.version }}"{% if selected_type == kind and selected_id == row.id %} selected{% endif %}>{{ kind }}: {{ row[name] or row.id }}</option>
+        {% endfor %}
+        {% endfor %}
+        {% for partner in partners if partner.partner_type != 'archive' or include_archived %}
+        {{ dra_option(partner, selected_type == 'Partner' and selected_id == partner.id, related=true) }}
+        {% endfor %}
+    </select>
+    <template data-dra-options>
+        {% for partner in partners if partner.partner_type == 'archive' and not include_archived %}
+        {{ dra_option(partner, related=true) }}
+        {% endfor %}
+    </template>
+    {{ dra_archive_toggle(id, name='include_archived_related' if remember else '', checked=include_archived) }}
+</div>
+{% endmacro %}
 
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-    <div><h1 class="h3 mb-1">Нередактируемые документы</h1><div class="text-secondary small">Единый реестр файлов, версий, связей с объектами базы и включений в МФСФ.</div></div>
+    <h1 class="h3 mb-0">{{ _('Document Register') }}</h1>
     {% if has_permission('upload') or has_permission('create') or has_permission('manage_document_versions') %}<a class="btn btn-primary icon-button" href="#upload-document"><i data-lucide="upload"></i><span>Загрузить нередактируемый документ</span></a>{% endif %}
 </div>
 {% if message %}<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>{% endif %}
@@ -14,15 +41,15 @@
 <section class="surface mb-4">
     <h2 class="h6 section-title">Фильтры реестра</h2>
     <form class="row g-2 align-items-end" method="get" action="/documents">
+        {% if filters.registration_id %}
+        <input type="hidden" name="registration_id" value="{{ filters.registration_id }}">
+        <div class="col-12 small">Файлы РУ {{ registration.registration_number if registration else '' }}</div>
+        {% endif %}
         <div class="col-lg-3"><label class="form-label">Поиск</label><input class="form-control form-control-sm" name="search" value="{{ filters.search }}" placeholder="Название, файл, объект"></div>
-        <div class="col-lg-2"><label class="form-label">Партнер</label><select class="form-select form-select-sm" name="partner_id" data-version-field="expected_partner_version"><option value="">Все</option>{% for partner in partners %}<option data-version="{{ partner.version }}" value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>{% endfor %}</select></div>
+        <div class="col-lg-2">{{ partner_picker(partners, 'documents-filter-partner', 'partner_id', 'Партнёр', 'Все', filters.partner_id, compact=true, remember=true, attrs={'data-version-field': 'expected_partner_version'}) }}</div>
         <div class="col-lg-2"><label class="form-label">Приложение МФСФ</label><select class="form-select form-select-sm" name="psmf_annex_code"><option value="">Все</option>{% for code in psmf_annex_codes %}<option value="{{ code }}" {% if filters.psmf_annex_code == code %}selected{% endif %}>{{ code }}</option>{% endfor %}</select></div>
         <div class="col-lg-2"><label class="form-label">Связанный объект</label><input type="hidden" name="related_object_type" value=""></div>
-        <div class="col-lg-3"><label class="form-label">ID связанного объекта</label><select class="form-select form-select-sm" name="related_object_id" data-version-field="expected_related_version" data-type-field="related_object_type">
-<option value="">Нет</option>
-{% for kind, records, label in [('Case', cases, 'case_number'), ('Partner', partners, 'partner_name'), ('Product', products, 'product_name'), ('Contract', contracts, 'contract_number'), ('Employee', employees, 'full_name')] %}
-{% for row in records %}<option value="{{ row.id }}" data-type="{{ kind }}" data-version="{{ row.version }}">{{ kind }}: {{ row[label] or row.id }}</option>{% endfor %}
-{% endfor %}</select></div>
+        <div class="col-lg-3">{{ related_document_object('documents-filter-object', 'ID связанного объекта', filters.related_object_id, filters.related_object_type, remember=true) }}</div>
         <div class="col-lg-2"><label class="form-label">Вид документа</label><select class="form-select form-select-sm" name="attachment_type"><option value="">Все</option>{% for type in type_options %}<option value="{{ type }}" {% if filters.attachment_type == type %}selected{% endif %}>{{ _(type) }}</option>{% endfor %}</select></div>
         <div class="col-lg-2"><label class="form-label">Сотрудник</label><select class="form-select form-select-sm" name="employee_id"><option value="">Все</option>{% for employee in employees %}<option value="{{ employee.id }}" {% if filters.employee_id == employee.id %}selected{% endif %}>{{ employee.full_name or employee.login or employee.email }}</option>{% endfor %}</select></div>
         <div class="col-lg-2"><label class="form-label">Договор</label><select class="form-select form-select-sm" name="contract_id"><option value="">Все</option>{% for contract in contracts %}<option value="{{ contract.id }}" {% if filters.contract_id == contract.id %}selected{% endif %}>{{ contract.contract_number }}</option>{% endfor %}</select></div>
@@ -32,7 +59,7 @@
         <div class="col-lg-2"><label class="form-label">Включение в МФСФ</label><select class="form-select form-select-sm" name="psmf_inclusion"><option value="">Все</option><option value="included" {% if filters.psmf_inclusion == 'included' %}selected{% endif %}>Включать</option><option value="excluded" {% if filters.psmf_inclusion == 'excluded' %}selected{% endif %}>Исключены</option><option value="included_in_build" {% if filters.psmf_inclusion == 'included_in_build' %}selected{% endif %}>Есть в сборках</option></select></div>
         <div class="col-lg-2"><label class="form-label">Дата от</label><input class="form-control form-control-sm" type="date" name="date_from" value="{{ filters.date_from }}"></div>
         <div class="col-lg-2"><label class="form-label">Дата до</label><input class="form-control form-control-sm" type="date" name="date_to" value="{{ filters.date_to }}"></div>
-        <div class="col-lg-2 d-flex gap-2"><button class="btn btn-primary btn-sm" type="submit">Применить</button><a class="btn btn-outline-secondary btn-sm" href="/documents">Сбросить</a></div>
+        <div class="col-lg-2 d-flex gap-2"><button class="btn btn-primary btn-sm" type="submit">Применить</button><a class="btn btn-outline-secondary btn-sm" href="/documents?view=files">Сбросить</a></div>
     </form>
 </section>
 
@@ -43,14 +70,10 @@
         <input type="hidden" name="return_to" value="/documents">
         <div class="col-lg-3"><label class="form-label">Наименование *</label><input class="form-control form-control-sm" name="document_title" required></div>
         <div class="col-lg-2"><label class="form-label">Вид</label><select class="form-select form-select-sm" name="document_type">{% for type in type_options %}<option value="{{ type }}">{{ _(type) }}</option>{% endfor %}</select></div>
-        <div class="col-lg-2"><label class="form-label">Партнер</label><select class="form-select form-select-sm" name="partner_id" data-version-field="expected_partner_version"><option value="">Нет</option>{% for partner in partners %}<option data-version="{{ partner.version }}" value="{{ partner.id }}">{{ partner.partner_name }}</option>{% endfor %}</select></div>
+        <div class="col-lg-2">{{ partner_picker(partners, 'documents-upload-partner', 'partner_id', 'Партнёр', 'Нет', compact=true, attrs={'data-version-field': 'expected_partner_version'}) }}</div>
         <div class="col-lg-2"><label class="form-label">Препарат</label><select class="form-select form-select-sm" name="product_id" data-version-field="expected_product_version"><option value="">Нет</option>{% for product in products %}<option data-version="{{ product.version }}" value="{{ product.id }}">{{ product.product_name }}</option>{% endfor %}</select></div>
         <div class="col-lg-2"><label class="form-label">Тип объекта</label><input type="hidden" name="related_object_type" value=""></div>
-        <div class="col-lg-2"><label class="form-label">ID объекта</label><select class="form-select form-select-sm" name="related_object_id" data-version-field="expected_related_version" data-type-field="related_object_type">
-<option value="">Нет</option>
-{% for kind, records, label in [('Case', cases, 'case_number'), ('Partner', partners, 'partner_name'), ('Product', products, 'product_name'), ('Contract', contracts, 'contract_number'), ('Employee', employees, 'full_name')] %}
-{% for row in records %}<option value="{{ row.id }}" data-type="{{ kind }}" data-version="{{ row.version }}">{{ kind }}: {{ row[label] or row.id }}</option>{% endfor %}
-{% endfor %}</select></div>
+        <div class="col-lg-2">{{ related_document_object('documents-upload-object', 'ID объекта') }}</div>
         <div class="col-lg-2"><label class="form-label">Приложение МФСФ</label><select class="form-select form-select-sm" name="psmf_annex_code"><option value="">Не выбрано</option>{% for code in psmf_annex_codes %}<option value="{{ code }}">{{ code }}</option>{% endfor %}</select></div>
         <div class="col-lg-1"><label class="form-label">Версия</label><input class="form-control form-control-sm" name="document_version" value="1.0"></div>
         <div class="col-lg-2"><label class="form-label">Дата</label><input class="form-control form-control-sm" type="date" name="document_date"></div>
@@ -66,6 +89,7 @@
 </section>
 {% endif %}
 
-{{ immutable_documents_block(documents, 'Registry', 'all', return_to='/documents', title='Документы реестра', show_upload=False) }}
+{% set document_return_url = '/documents?registration_id=' ~ (filters.registration_id|urlencode) if filters.registration_id else '/documents' %}
+{{ immutable_documents_block(documents, 'Registry', 'all', return_to=document_return_url, title='Документы реестра', show_upload=False) }}
 {% include "_pagination.html" %}
 {% endblock %}

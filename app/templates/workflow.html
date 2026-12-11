@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_workflow.html" import navigation, action_links, fields, table_list with context %}
+{% block title %}{{ page_title }} — {{ _('PV System') }}{% endblock %}
+{% block body_class %}workflow-page{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='workflow.css') }}?v=20261130">
+<section class="workflow-frame">
+    <header class="workflow-heading">
+        <div>
+            {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}
+            <h1>{{ page_title }}</h1>
+        </div>
+        <div class="workflow-actions">{{ action_links(actions or []) }}</div>
+    </header>
+    {{ navigation(tabs) }}
+    {% if sub_tabs %}{{ navigation(sub_tabs) }}{% endif %}
+    {% for class_name, notice in [('success', message), ('warning', validation), ('danger', error)] %}
+    {% if notice %}<div class="alert alert-{{ class_name }} mb-0 py-2" role="status">{{ _(notice) }}</div>{% endif %}
+    {% endfor %}
+    {% if filters %}
+    <form class="workflow-toolbar" method="get" action="{{ request.url.path }}">
+        {% for key, value in filter_hidden|default({})|items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+        {{ fields(filters, filter_values, {}, 'filter', remember=true) }}
+        <button class="btn btn-outline-primary btn-sm" type="submit">Применить</button>
+        {% if filter_reset %}<a class="btn btn-outline-secondary btn-sm" href="{{ filter_reset }}">Сбросить</a>{% endif %}
+    </form>
+    {% endif %}
+    <div class="workflow-scroll">
+        {% if form %}
+        <form id="workspace-card" class="workflow-grid" method="post" action="{{ form.action }}" enctype="multipart/form-data">
+            <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+            {% for key, value in form.hidden|default({})|items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+            {% for heading, group in form.groups %}
+            <section class="workflow-panel">
+                <header class="workflow-panel-head"><h2>{{ heading }}</h2></header>
+                {{ fields(group, form['values'], form.files or {}, 'field-' ~ loop.index, form.readonly) }}
+            </section>
+            {% endfor %}
+        </form>
+        {% endif %}
+        {% for table in tables or [] %}{{ table_list(table) }}{% endfor %}
+        {% block extra %}{% endblock %}
+    </div>
+    <footer class="workflow-footer">
+        <div>{% include "_pagination.html" %}{% if footer %}<span>{{ footer }}</span>{% endif %}</div>
+        {% if form and not form.readonly %}
+        <div class="workflow-actions">
+            {% if form.complete %}<button class="btn btn-outline-primary btn-sm" type="submit" form="workspace-card" name="complete" value="1">{{ form.complete }}</button>{% endif %}
+            <button class="btn btn-primary btn-sm" type="submit" form="workspace-card">{{ form.submit or 'Сохранить' }}</button>
+        </div>
+        {% endif %}
+    </footer>
+</section>
+{% endblock %}

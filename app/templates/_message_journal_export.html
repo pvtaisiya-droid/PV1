@@ -1,0 +1,7 @@
+{% if has_permission('export') %}
+{% if journal_filter_form|default(false) %}
+<button class="btn btn-outline-primary btn-sm icon-button" type="submit" form="journal-filters" formaction="/message-journal/export.xlsx"><i data-lucide="download"></i><span>{{ _('Download message journal') }}</span></button>
+{% else %}
+<a class="btn btn-outline-primary btn-sm icon-button" href="{{ journal_export_url|default('/message-journal/export.xlsx') }}"><i data-lucide="download"></i><span>{{ _('Download message journal') }}</span></a>
+{% endif %}
+{% endif %}

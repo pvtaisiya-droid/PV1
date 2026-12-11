@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% from "_safety_reference.html" import scope_label, file_links %}
+{% block title %}{{ _('Safety Information Register') }}{% endblock %}
+{% block content %}
+{% set can_write = has_permission('upload') or has_permission('manage_document_versions') %}
+{% set can_include = has_permission('edit') or has_permission('manage_document_versions') %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">{{ _('Safety Information Register') }}</h1>
+    <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-outline-secondary btn-sm icon-button" href="/documents"><i data-lucide="arrow-left"></i><span>{{ _('Document Register') }}</span></a>
+        {% if selected_product %}
+        <a class="btn btn-outline-secondary btn-sm" href="/products/{{ selected_product.id }}">Карточка ЛП</a>
+        {% endif %}
+        {% if psur_report %}<a class="btn btn-outline-secondary btn-sm" href="/psur/reports/{{ psur_report }}?tab=preparation&amp;section=sections">К подготовке ПООБ</a>{% endif %}
+        {% if can_write %}
+        <button class="btn btn-primary btn-sm icon-button" type="button" data-bs-toggle="modal" data-bs-target="#new-reference-dialog"><i data-lucide="plus"></i><span>Добавить</span></button>
+        {% endif %}
+    </div>
+</div>
+{% if message %}<div class="alert alert-success py-2" role="status">{{ message }}</div>{% endif %}
+{% if validation %}<div class="alert alert-warning py-2" role="alert">{{ validation }}</div>{% endif %}
+<form class="surface row g-2 align-items-end mb-3" method="get" action="/safety-reference">
+    {% if psur_report %}<input type="hidden" name="psur_report" value="{{ psur_report }}">{% endif %}
+    {% if psmf %}<input type="hidden" name="psmf" value="true">{% endif %}
+    <div class="col-md-3">
+        <label class="form-label" for="reference-product">Препарат</label>
+        <select id="reference-product" class="form-select" name="product_id">
+            <option value="">Все препараты</option>
+            {% for product in products %}
+            <option value="{{ product.id }}"{% if product.id == product_id %} selected{% endif %}>{{ product.product_name }}{% if product.strength %} · {{ product.strength }}{% endif %}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-md-3">
+        {{ partner_picker(partners, 'reference-partner', 'partner_id', 'Партнёр', 'Все партнёры', partner_id, remember=true) }}
+    </div>
+    <div class="col-md-2">
+        <label class="form-label" for="reference-kind">Вид документа</label>
+        <select id="reference-kind" class="form-select" name="kind">
+            <option value="">Все виды</option>
+            {% for key, name in kinds.items() %}<option value="{{ key }}"{% if key == kind %} selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="col-md-3">
+        <label class="form-label" for="reference-search">Поиск</label>
+        <input id="reference-search" class="form-control" name="search" value="{{ search }}" placeholder="Название, страна, РУ">
+    </div>
+    <div class="col-md-1"><button class="btn btn-outline-primary">Найти</button></div>
+</form>
+{% if documents %}
+<section class="surface" aria-label="Документы по безопасности">
+    {% for key in kinds %}
+    {% set rows = documents|selectattr('kind', 'equalto', key)|list %}
+    {% if rows %}
+    <div id="reference-{{ key }}">
+        {% for document in rows %}
+        <details class="border-bottom py-1" id="reference-document-{{ document.id }}"{% if request.query_params.get('open_document') == document.id %} open{% endif %}>
+            <summary class="py-2 fw-semibold">
+                <span class="link-primary text-decoration-underline">{{ document.title }} · {{ document.product.product_name }}{% if document.product.strength %} · {{ document.product.strength }}{% endif %}</span>
+                <span class="d-block small fw-normal text-secondary">{{ scope_label(document) }}</span>
+            </summary>
+            <div class="pb-3">
+                <div class="table-responsive mt-2">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead><tr><th scope="col">Редакция</th><th scope="col">Действует</th><th scope="col">Источник и изменения</th><th scope="col">Файлы</th>{% if can_write %}<th scope="col">Действия</th>{% endif %}</tr></thead>
+                        <tbody>
+                        {% for revision in document.revisions %}
+                        <tr>
+                            <td><strong>{{ revision.label }}</strong><div class="small text-secondary">{{ statuses[revision.status] }}</div></td>
+                            <td class="text-nowrap">{{ revision.effective_from.strftime('%d.%m.%Y') if revision.effective_from else '—' }}{% if revision.effective_until %}<br>по {{ revision.effective_until.strftime('%d.%m.%Y') }}{% endif %}</td>
+                            <td>{% if revision.source %}<div>{{ revision.source }}</div>{% endif %}{% if revision.change_summary %}<div class="small" style="white-space: pre-line">{{ revision.change_summary }}</div>{% endif %}</td>
+                            <td>
+                                {{ file_links(revision) }}
+                                {% if psmf and can_include and revision.status != 'draft' %}
+                                {% for file in revision.files if file.document_version.file_name.lower().endswith('.pdf') %}
+                                {% set attachment = file.document_version.attachment %}
+                                {% set selected_pdf = attachment.psmf_links|selectattr('partner_id', 'equalto', partner_id)|selectattr('annex_code', 'equalto', 'Приложение З-3')|rejectattr('is_deleted')|selectattr('is_included')|list %}
+                                <form class="mt-1" method="post" action="/safety-reference/files/{{ file.document_version_id }}/psmf">
+                                    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                                    <input type="hidden" name="partner_id" value="{{ partner_id }}">
+                                    <input type="hidden" name="expected_version" value="{{ attachment.version }}">
+                                    <button class="btn btn-outline-secondary btn-sm" name="included" value="{{ 'false' if selected_pdf else 'true' }}">{{ 'Убрать из З‑3' if selected_pdf else 'Включить в З‑3' }} · {{ file.document_version.file_name }}</button>
+                                </form>
+                                {% endfor %}
+                                {% endif %}
+                            </td>
+                            {% if can_write %}
+                            <td>
+                                <form method="post" action="/safety-reference/{{ document.id }}/revisions/{{ revision.id }}/status">
+                                    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                                    <input type="hidden" name="expected_version" value="{{ document.version }}">
+                                    <button class="btn btn-sm btn-outline-secondary" name="revision_status" value="{{ 'archived' if revision.status == 'active' else 'active' }}">{{ 'Архивировать' if revision.status == 'active' else 'Назначить действующей' }}</button>
+                                </form>
+                            </td>
+                            {% endif %}
+                        </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </details>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endfor %}
+</section>
+{% else %}
+<p class="surface text-secondary">Записей пока нет.</p>
+{% endif %}
+{% if can_write %}
+{% include "_safety_reference_add.html" %}
+<script src="{{ url_for('static', path='safety_reference_add.js') }}?v=2" defer></script>
+{% endif %}
+{% endblock %}

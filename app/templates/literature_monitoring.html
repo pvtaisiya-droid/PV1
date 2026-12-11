@@ -1,10 +1,12 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% from "_workflow.html" import navigation %}
 {% block title %}{{ _('Literature Monitoring') }} - {{ _('PV System') }}{% endblock %}
 
-{% macro product_select(selected_ids) -%}
-<select class="form-select" name="product_ids" multiple size="4">
+{% macro product_select(selected_ids, show_form=false) -%}
+<select class="form-select" name="product_ids" multiple size="4" data-medicine-picker>
     {% for product in products %}
-    <option value="{{ product.id }}" {% if product.id in selected_ids %}selected{% endif %}>{{ product.product_name }}</option>
+    <option value="{{ product.id }}" {% if product.id in selected_ids %}selected{% endif %}>{{ product.product_name }}{% if show_form %}{% set form = product.dosage_form_name(request.state.lang) %}{% if form %} · {{ form }}{% endif %}{% if product.strength %} · {{ product.strength }}{% endif %}{% endif %}</option>
     {% endfor %}
 </select>
 {%- endmacro %}
@@ -14,17 +16,11 @@
 <form class="row g-3" method="post" action="{{ action }}">
 {% if plan %}<input type="hidden" name="expected_version" value="{{ plan.version }}">{% endif %}
     <div class="col-md-3">
-        <label class="form-label">{{ _('Partner') }}</label>
-        <select class="form-select" name="partner_id" required>
-            <option value="">{{ _('Select partner') }}</option>
-            {% for partner in partners %}
-            <option value="{{ partner.id }}" {% if plan and plan.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-            {% endfor %}
-        </select>
+        {{ partner_picker(partners, 'literature-plan-partner-' ~ (plan.id if plan else 'new'), 'partner_id', _('Partner'), _('Select partner'), plan.partner_id if plan else '', required=true) }}
     </div>
     <div class="col-md-3">
         <label class="form-label">{{ _('Products') }}</label>
-        {{ product_select(selected_product_ids) }}
+        {{ product_select(selected_product_ids, show_form=true) }}
     </div>
     <div class="col-md-2">
         <label class="form-label">{{ _('Active substance') }}</label>
@@ -39,7 +35,7 @@
         <label class="form-label">{{ _('Frequency') }}</label>
         <select class="form-select" name="frequency">
             {% for option in plan_frequency_options %}
-            <option value="{{ option }}" {% if (plan and plan.frequency == option) or (not plan and option == 'monthly') %}selected{% endif %}>{{ _(option) }}</option>
+            <option value="{{ option }}" {% if (plan and plan.frequency == option) or (not plan and option == 'weekly') %}selected{% endif %}>{{ _(option) }}</option>
             {% endfor %}
         </select>
     </div>
@@ -54,6 +50,10 @@
     <div class="col-md-4">
         <label class="form-label">{{ _('Monitoring sources') }}</label>
         <textarea class="form-control" name="monitoring_sources" rows="3" required>{{ plan.monitoring_sources if plan else '' }}</textarea>
+        <select class="form-select form-select-sm mt-2" data-plan-source aria-label="{{ 'Добавить из справочника' if request.state.lang == 'ru' else 'Add from catalogue' }}">
+            <option value="">{{ 'Добавить из справочника…' if request.state.lang == 'ru' else 'Add from catalogue…' }}</option>
+            {% for source in catalogue_sources %}<option value="{{ source.name }}">{{ source.name }}</option>{% endfor %}
+        </select>
     </div>
     <div class="col-md-4">
         <label class="form-label">{{ _('Search strategy') }}</label>
@@ -88,6 +88,13 @@
         <label class="form-label">{{ _('Comment') }}</label>
         <input class="form-control" name="comment" value="{{ (plan.comment or '') if plan else '' }}">
     </div>
+    <div class="col-12">
+        <label class="form-check">
+            <input type="hidden" name="separate_forms" value="false">
+            <input class="form-check-input" type="checkbox" name="separate_forms" value="true"{% if plan and plan.separate_forms %} checked{% endif %}>
+            <span>{{ 'Отдельные отметки по лекарственным формам' if request.state.lang == 'ru' else 'Separate decisions by dosage form' }}</span>
+        </label>
+    </div>
     <div class="col-md-2 d-flex align-items-end gap-2">
         <button class="btn btn-primary icon-button" type="submit"><i data-lucide="save"></i><span>{{ _('Save') }}</span></button>
         <a class="btn btn-outline-secondary icon-only" href="/literature-monitoring?tab=plan" title="{{ _('Cancel') }}"><i data-lucide="x"></i></a>
@@ -113,13 +120,7 @@
         {{ product_select(selected_product_ids) }}
     </div>
     <div class="col-md-2">
-        <label class="form-label">{{ _('Partner') }}</label>
-        <select class="form-select" name="partner_id">
-            <option value="">{{ _('From plan') }}</option>
-            {% for partner in partners %}
-            <option value="{{ partner.id }}" {% if log and log.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-            {% endfor %}
-        </select>
+        {{ partner_picker(partners, 'literature-log-partner-' ~ (log.id if log else 'new'), 'partner_id', _('Partner'), _('From plan'), log.partner_id if log else '') }}
     </div>
     <div class="col-md-2">
         <label class="form-label">{{ _('Active substance') }}</label>
@@ -198,7 +199,8 @@
 {%- endmacro %}
 
 {% macro result_form(action, result=None) -%}
-{% set selected_product_ids = result.products|map(attribute='product_id')|list if result else [] %}
+{% set from_weekly = request.query_params.get('from_weekly') == '1' and not result %}
+{% set selected_product_ids = result.products|map(attribute='product_id')|list if result else ([filters.product_id] if from_weekly else []) %}
 {% set prefill_log_id = request.query_params.get('log_id', '') if not result else '' %}
 {% set prefill_plan_id = request.query_params.get('plan_id', '') if not result else '' %}
 <form class="row g-3" method="post" action="{{ action }}" enctype="multipart/form-data">
@@ -230,13 +232,7 @@
         <input class="form-control" name="publication_title" value="{{ result.publication_title if result else '' }}" required>
     </div>
     <div class="col-md-3">
-        <label class="form-label">{{ _('Partner') }}</label>
-        <select class="form-select" name="partner_id">
-            <option value="">{{ _('From plan') }}</option>
-            {% for partner in partners %}
-            <option value="{{ partner.id }}" {% if result and result.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-            {% endfor %}
-        </select>
+        {{ partner_picker(partners, 'literature-result-partner-' ~ (result.id if result else 'new'), 'partner_id', _('Partner'), _('From plan'), result.partner_id if result else (filters.partner_id if from_weekly else '')) }}
     </div>
     <div class="col-md-3">
         <label class="form-label">{{ _('Active substance') }}</label>
@@ -327,47 +323,30 @@
 </form>
 {%- endmacro %}
 
+{% block body_class %}workflow-page{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+<link rel="stylesheet" href="{{ url_for('static', path='workflow.css') }}?v=20261130">
+<section class="workflow-frame">
+{% include "_medicine_picker_catalog.html" %}
+<header class="workflow-heading">
     <div>
-        <h1 class="h3 mb-1">{{ _('Literature Monitoring') }}</h1>
+        <h1>Мониторинг безопасности</h1>
         <div class="text-secondary small">{{ filtered_count|default(0) }} {{ _('records') }}</div>
     </div>
     {% if tab == 'results' and has_permission('export') %}
-    <a class="btn btn-outline-secondary icon-button" href="/api/literature-monitoring/results/export.csv?search={{ filters.search }}&partner_id={{ filters.partner_id }}&product_id={{ filters.product_id }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}&result_type={{ filters.result_type }}&processing_status={{ filters.processing_status }}&pv_decision={{ filters.pv_decision }}">
+    <a class="btn btn-outline-secondary icon-button" href="/api/literature-monitoring/results/export.csv?search={{ filters.search|urlencode }}&partner_id={{ filters.partner_id }}&product_id={{ filters.product_id }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}&result_type={{ filters.result_type }}&processing_status={{ filters.processing_status }}&pv_decision={{ filters.pv_decision }}&section={{ section }}&log_id={{ log_id }}">
         <i data-lucide="download"></i><span>{{ _('CSV') }}</span>
     </a>
     {% endif %}
-</div>
+</header>
+{{ navigation(workspace_tabs) }}
+{% if tab == 'results' %}{{ navigation(result_tabs) }}{% endif %}
 
 {% if message %}<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>{% endif %}
 {% if error %}<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>{% endif %}
 {% if validation %}<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>{% endif %}
 
-<section class="metric-grid mb-4" aria-label="{{ _('Dashboard') }}">
-    <a class="metric-card" href="/literature-monitoring?tab=plan&status_filter=active">
-        <span>{{ _('Active plans') }}</span>
-        <strong>{{ stats.active_plans }}</strong>
-    </a>
-    <a class="metric-card" href="/literature-monitoring?tab=log">
-        <span>{{ _('Completed searches') }}</span>
-        <strong>{{ stats.completed_searches }}</strong>
-    </a>
-    <a class="metric-card warning" href="/literature-monitoring?tab=results&processing_status=new">
-        <span>{{ _('Open results') }}</span>
-        <strong>{{ stats.open_results }}</strong>
-    </a>
-    <a class="metric-card danger" href="/literature-monitoring?tab=results&pv_decision=create_icsr">
-        <span>{{ _('Action required') }}</span>
-        <strong>{{ stats.action_required }}</strong>
-    </a>
-</section>
-
-<ul class="nav nav-tabs mb-4">
-    <li class="nav-item"><a class="nav-link {% if tab == 'plan' %}active{% endif %}" href="/literature-monitoring?tab=plan">{{ _('Plan') }}</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'log' %}active{% endif %}" href="/literature-monitoring?tab=log">{{ _('Journal') }}</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'results' %}active{% endif %}" href="/literature-monitoring?tab=results">{{ _('Results') }}</a></li>
-</ul>
+<div class="workflow-scroll">
 
 {% if tab == 'plan' %}
 <section class="surface mb-4">
@@ -379,13 +358,7 @@
             <input class="form-control" name="search" value="{{ filters.search }}" placeholder="{{ _('Source') }} / {{ _('Strategy') }} / {{ _('Keywords') }}">
         </div>
         <div class="col-md-2">
-            <label class="form-label">{{ _('Partner') }}</label>
-            <select class="form-select" name="partner_id">
-                <option value="">{{ _('All') }}</option>
-                {% for partner in partners %}
-                <option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                {% endfor %}
-            </select>
+            {{ partner_picker(partners, 'literature-plans-filter-partner', 'partner_id', _('Partner'), _('All'), filters.partner_id, remember=true) }}
         </div>
         <div class="col-md-2">
             <label class="form-label">{{ _('Product') }}</label>
@@ -422,10 +395,10 @@
 </section>
 
 {% if has_permission('create') %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Create plan') }}</h2>
-    {{ plan_form('/literature-monitoring/plans') }}
-</section>
+<details class="surface">
+    <summary class="fw-semibold">Добавить стратегию партнёра</summary>
+    <div class="mt-3">{{ plan_form('/literature-monitoring/plans') }}</div>
+</details>
 {% endif %}
 
 <section class="surface">
@@ -434,8 +407,11 @@
             <thead><tr><th>{{ _('Partner') }}</th><th>{{ _('Products') }}</th><th>{{ _('Sources') }}</th><th>{{ _('Frequency') }}</th><th>{{ _('Responsible') }}</th><th>{{ _('Period') }}</th><th>{{ _('Status') }}</th><th>{{ _('Actions') }}</th></tr></thead>
             <tbody>
             {% for plan in plans %}
+            {% if loop.changed(plan.partner_id) %}
+            <tr><th scope="rowgroup" colspan="8">{{ plan.partner.partner_name if plan.partner else '—' }}</th></tr>
+            {% endif %}
             <tr id="plan-{{ plan.id }}">
-                <td class="fw-medium">{{ plan.partner.partner_name if plan.partner else '' }}</td>
+                <td><a href="/literature-monitoring/strategies/{{ plan.id }}">Стратегия и версии</a></td>
                 <td>{{ product_names(plan.products) if product_names is defined else '' }}</td>
                 <td class="text-break">{{ plan.monitoring_sources }}</td>
                 <td>{{ _(plan.frequency) }}</td>
@@ -488,7 +464,7 @@
         <input type="hidden" name="tab" value="log">
         <div class="col-md-2"><label class="form-label">{{ _('Date from') }}</label><input class="form-control" type="date" name="date_from" value="{{ filters.date_from }}"></div>
         <div class="col-md-2"><label class="form-label">{{ _('Date to') }}</label><input class="form-control" type="date" name="date_to" value="{{ filters.date_to }}"></div>
-        <div class="col-md-2"><label class="form-label">{{ _('Partner') }}</label><select class="form-select" name="partner_id"><option value="">{{ _('All') }}</option>{% for partner in partners %}<option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>{% endfor %}</select></div>
+        <div class="col-md-2">{{ partner_picker(partners, 'literature-logs-filter-partner', 'partner_id', _('Partner'), _('All'), filters.partner_id, remember=true) }}</div>
         <div class="col-md-2"><label class="form-label">{{ _('Product') }}</label><select class="form-select" name="product_id"><option value="">{{ _('All') }}</option>{% for product in products %}<option value="{{ product.id }}" {% if filters.product_id == product.id %}selected{% endif %}>{{ product.product_name }}</option>{% endfor %}</select></div>
         <div class="col-md-2"><label class="form-label">{{ _('Search source') }}</label><input class="form-control" name="search_source" value="{{ filters.search_source }}"></div>
         <div class="col-md-1"><label class="form-label">{{ _('Result') }}</label><select class="form-select" name="result_filter"><option value="">{{ _('All') }}</option>{% for option in search_result_options %}<option value="{{ option }}" {% if filters.result_filter == option %}selected{% endif %}>{{ _(option) }}</option>{% endfor %}</select></div>
@@ -497,10 +473,9 @@
 </section>
 
 {% if has_permission('create') %}
-<section class="surface mb-4">
-    <h2 class="h6 section-title">{{ _('Create journal record') }}</h2>
-    {{ log_form('/literature-monitoring/logs') }}
-</section>
+<details class="surface"><summary class="fw-semibold">Добавить запись мониторинга</summary>
+    <div class="mt-3">{{ log_form('/literature-monitoring/logs') }}</div>
+</details>
 {% endif %}
 
 <section class="surface">
@@ -510,7 +485,7 @@
             <tbody>
             {% for log in logs %}
             <tr id="log-{{ log.id }}">
-                <td class="fw-medium">{{ log.search_date }}</td>
+                <td class="fw-medium"><a href="/literature-monitoring/journal/{{ log.id }}">{{ log.search_date }}</a></td>
                 <td>{{ log.plan.partner.partner_name if log.plan and log.plan.partner else '' }}<div class="text-secondary small">{{ product_names(log.products) if product_names is defined else '' }}</div></td>
                 <td>{{ log.search_source }}</td>
                 <td>{{ log.period_start }} - {{ log.period_end }}</td>
@@ -523,7 +498,7 @@
                         {% if log.result != 'nothing_found' %}
                         <a class="btn btn-outline-primary btn-sm icon-only" href="/literature-monitoring?tab=results&log_id={{ log.id }}&plan_id={{ log.plan_id }}#add-result" title="{{ _('Add publication') }}"><i data-lucide="file-plus"></i></a>
                         {% endif %}
-                        <a class="btn btn-outline-secondary btn-sm icon-only" href="/literature-monitoring?tab=results&search={{ log.search_source }}" title="{{ _('Related results') }}"><i data-lucide="list"></i></a>
+                        <a class="btn btn-outline-secondary btn-sm icon-only" href="/literature-monitoring/journal/{{ log.id }}" title="{{ _('Related results') }}"><i data-lucide="list"></i></a>
                         <button class="btn btn-outline-secondary btn-sm icon-only" type="button" data-bs-toggle="collapse" data-bs-target="#log-view-{{ log.id }}" title="{{ _('View') }}"><i data-lucide="eye"></i></button>
                         {% if has_permission('edit') %}
                         <button class="btn btn-outline-primary btn-sm icon-only" type="button" data-bs-toggle="collapse" data-bs-target="#log-edit-{{ log.id }}" title="{{ _('Edit') }}"><i data-lucide="pencil"></i></button>
@@ -550,9 +525,11 @@
     <h2 class="h6 section-title">{{ _('Filters') }}</h2>
     <form class="row g-2 align-items-end" method="get" action="/literature-monitoring">
         <input type="hidden" name="tab" value="results">
+        {% if section %}<input type="hidden" name="section" value="{{ section }}">{% endif %}
+        {% if log_id %}<input type="hidden" name="log_id" value="{{ log_id }}">{% endif %}
         <div class="col-md-2"><label class="form-label">{{ _('Date from') }}</label><input class="form-control" type="date" name="date_from" value="{{ filters.date_from }}"></div>
         <div class="col-md-2"><label class="form-label">{{ _('Date to') }}</label><input class="form-control" type="date" name="date_to" value="{{ filters.date_to }}"></div>
-        <div class="col-md-2"><label class="form-label">{{ _('Partner') }}</label><select class="form-select" name="partner_id"><option value="">{{ _('All') }}</option>{% for partner in partners %}<option value="{{ partner.id }}" {% if filters.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>{% endfor %}</select></div>
+        <div class="col-md-2">{{ partner_picker(partners, 'literature-results-filter-partner', 'partner_id', _('Partner'), _('All'), filters.partner_id, remember=true) }}</div>
         <div class="col-md-2"><label class="form-label">{{ _('Product') }}</label><select class="form-select" name="product_id"><option value="">{{ _('All') }}</option>{% for product in products %}<option value="{{ product.id }}" {% if filters.product_id == product.id %}selected{% endif %}>{{ product.product_name }}</option>{% endfor %}</select></div>
         <div class="col-md-1"><label class="form-label">{{ _('Type') }}</label><select class="form-select" name="result_type"><option value="">{{ _('All') }}</option>{% for option in result_type_options %}<option value="{{ option }}" {% if filters.result_type == option %}selected{% endif %}>{{ _(option) }}</option>{% endfor %}</select></div>
         <div class="col-md-1"><label class="form-label">{{ _('Status') }}</label><select class="form-select" name="processing_status"><option value="">{{ _('All') }}</option>{% for option in processing_status_options %}<option value="{{ option }}" {% if filters.processing_status == option %}selected{% endif %}>{{ _(option) }}</option>{% endfor %}</select></div>
@@ -562,10 +539,10 @@
 </section>
 
 {% if has_permission('create') or has_permission('upload') %}
-<section class="surface mb-4" id="add-result">
-    <h2 class="h6 section-title">{{ _('Add publication') }}</h2>
-    {{ result_form('/literature-monitoring/results') }}
-</section>
+<details class="surface" id="add-result"{% if log_id %} open{% endif %}>
+    <summary class="fw-semibold">Добавить результат мониторинга</summary>
+    <div class="mt-3">{{ result_form('/literature-monitoring/results') }}</div>
+</details>
 {% endif %}
 
 <section class="surface">
@@ -575,7 +552,7 @@
             <tbody>
             {% for result in results %}
             <tr id="result-{{ result.id }}">
-                <td class="fw-medium"><div>{{ result.publication_title }}</div><div class="text-secondary small text-break">{{ result.doi or result.url or '' }}</div></td>
+                <td class="fw-medium"><a href="/literature-monitoring/findings/{{ result.id }}">{{ result.publication_title }}</a><div class="text-secondary small text-break">{{ result.doi or result.url or '' }}</div></td>
                 <td>{{ result.partner.partner_name if result.partner else '' }}</td>
                 <td>{{ product_names(result.products) if product_names is defined else '' }}</td>
                 <td>{{ result.journal_source or '' }}</td>
@@ -681,4 +658,7 @@
     {% include "_pagination.html" %}
 </section>
 {% endif %}
+</div>
+</section>
+<script defer src="{{ url_for('static', path='literature_source_picker.js') }}"></script>
 {% endblock %}

@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     JSON,
@@ -17,8 +18,14 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    and_,
+    false,
+    func,
+    or_,
     text,
+    true,
 )
+from sqlalchemy.ext.hybrid import hybrid_method
 from sqlalchemy.orm import declared_attr, relationship
 
 from app.database import Base
@@ -274,6 +281,28 @@ class Substance(CommonMixin, Base):
 
     product_links = relationship("ProductSubstance", back_populates="substance")
     psur_plans = relationship("PSURPlan", back_populates="active_substance")
+    registration_date_entries = relationship(
+        "SubstanceRegistrationDate",
+        cascade="all, delete-orphan",
+        order_by="SubstanceRegistrationDate.registration_date",
+    )
+
+    @property
+    def international_registration_dates(self) -> list["SubstanceRegistrationDate"]:
+        return [row for row in self.registration_date_entries if row.is_shared]
+
+
+class SubstanceRegistrationDate(Base):
+    __tablename__ = "tblSubstanceRegistrationDates"
+    __table_args__ = (
+        UniqueConstraint("substance_id", "registration_date", name="uq_substance_registration_date"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    substance_id = Column(String(36), ForeignKey("tblSubstances.id"), nullable=False)
+    registration_date = Column(Date, nullable=False)
+    is_shared = Column(Boolean, nullable=False, default=True, server_default=true())
+
 
 
 class DosageForm(Base):
@@ -305,16 +334,27 @@ class Product(CommonMixin, Base):
     product_code = Column(String(50), unique=True, index=True, nullable=False)
     product_name = Column(String(255), index=True, nullable=False)
     product_name_normalized = Column(String(255), nullable=True)
+    product_name_en = Column(String(255), nullable=True)
+    foreign_trade_names = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
     dosage_form = Column(String(100), nullable=True)
     dosage_form_id = Column(Integer, ForeignKey("dosage_forms.id"), nullable=True)
+    international_registration_date_id = Column(
+        String(36),
+        ForeignKey("tblSubstanceRegistrationDates.id", name="fk_product_registration_date"),
+        index=True,
+        nullable=True,
+    )
     strength = Column(String(100), nullable=True)
     route = Column(String(100), nullable=True)
     mah_partner_id = Column(String(36), ForeignKey("tblPartners.id"), nullable=True)
     authorization_number = Column(String(100), nullable=True)
     authorization_country_code = Column(String(2), nullable=True)
     authorization_status = Column(String(50), nullable=True)
+    rmp_not_previously_developed = Column(Boolean, nullable=False, default=False, server_default=false())
+    psur_not_previously_developed = Column(Boolean, nullable=False, default=False, server_default=false())
     comment = Column(Text, nullable=True)
     is_company_product = Column(Boolean, default=True, nullable=False)
+    pv_contract_not_applicable = Column(Boolean, nullable=False, default=False, server_default=false())
     created_by = Column(String(36), ForeignKey("tblUsers.id"), nullable=True)
     updated_by = Column(String(36), ForeignKey("tblUsers.id"), nullable=True)
 
@@ -353,6 +393,13 @@ class Product(CommonMixin, Base):
     creator = relationship("User", foreign_keys=[created_by])
     updater = relationship("User", foreign_keys=[updated_by])
     dosage_form_ref = relationship("DosageForm", back_populates="products")
+    registration_date_choice = relationship("SubstanceRegistrationDate")
+
+    @property
+    def international_registration_date(self) -> date | None:
+        choice = self.registration_date_choice
+        return choice.registration_date if choice else None
+
 
     def dosage_form_name(self, language: str = "ru") -> str:
         if self.dosage_form_ref:
@@ -381,6 +428,9 @@ class ProductRegistrationCertificate(CommonMixin, Base):
 
     product_id = Column(String(36), ForeignKey("tblProducts.id"), nullable=False)
     registration_number = Column(String(100), nullable=False)
+    replaces_registration_id = Column(
+        String(36), ForeignKey("tblProductRegistrationCertificates.id", name="fk_registration_replaces"), index=True,
+    )
     registration_date = Column(Date, nullable=True)
     valid_until = Column(Date, nullable=True)
     status = Column(String(50), default="active", nullable=False)
@@ -393,6 +443,7 @@ class ProductRegistrationCertificate(CommonMixin, Base):
     updated_by = Column(String(36), ForeignKey("tblUsers.id"), nullable=True)
 
     product = relationship("Product", back_populates="registration_certificates")
+    replaces_registration = relationship("ProductRegistrationCertificate", remote_side="ProductRegistrationCertificate.id")
     partner_links = relationship(
         "PartnerProductRegistrationLink",
         back_populates="registration_certificate",
@@ -419,8 +470,13 @@ class Contract(CommonMixin, Base):
     parent_contract_id = Column(String(36), ForeignKey("tblContracts.id"), nullable=True)
     contract_type = Column(String(100), nullable=False, index=True)
     contract_number = Column(String(100), nullable=False, index=True)
+    content_kind = Column(String(40), nullable=True)
+    additional_content_kinds = Column(JSON(none_as_null=True), nullable=True)
+    subject = Column(Text, nullable=True)
+    financial_terms = Column(Text, nullable=True)
+    is_financial_revision = Column(Boolean, nullable=False, default=False, server_default=false())
     contract_date = Column(Date, nullable=False)
-    valid_until = Column(Date, nullable=False)
+    valid_until = Column(Date, nullable=True)
     created_by = Column(String(36), ForeignKey("tblUsers.id"), nullable=True)
     updated_by = Column(String(36), ForeignKey("tblUsers.id"), nullable=True)
 
@@ -457,8 +513,20 @@ class Contract(CommonMixin, Base):
 
     @property
     def is_current(self) -> bool:
-        today = date.today()
-        return self.is_active and self.contract_date <= today <= self.valid_until
+        return self.is_active and self.covers_date(date.today())
+
+    @hybrid_method
+    def covers_date(self, day: date) -> bool:
+        return self.contract_date <= day and (self.valid_until is None or day <= self.valid_until)
+
+    @covers_date.expression
+    def covers_date(cls, day: date):
+        return and_(cls.contract_date <= day, or_(cls.valid_until.is_(None), cls.valid_until >= day))
+
+    @property
+    def content_kinds(self) -> list[str]:
+        primary = [self.content_kind] if self.content_kind else []
+        return primary + (self.additional_content_kinds or [])
 
     @property
     def linked_products(self) -> list["Product"]:
@@ -1266,9 +1334,9 @@ class PSURPlan(CommonMixin, Base):
     )
     product_id = Column(String(36), ForeignKey("tblProducts.id"), nullable=True, index=True)
     psur_type = Column(String(50), default="PSUR", nullable=False, index=True)
-    reporting_period_start = Column(Date, nullable=False, index=True)
-    reporting_period_end = Column(Date, nullable=False, index=True)
-    data_lock_point = Column(Date, nullable=False, index=True)
+    reporting_period_start = Column(Date, nullable=True, index=True)
+    reporting_period_end = Column(Date, nullable=True, index=True)
+    data_lock_point = Column(Date, nullable=True, index=True)
     due_date_internal = Column(Date, nullable=True, index=True)
     due_date_submission = Column(Date, nullable=True, index=True)
     frequency = Column(String(50), nullable=True)
@@ -1309,6 +1377,7 @@ class PSURPlan(CommonMixin, Base):
         "PSURSection",
         back_populates="psur_plan",
         cascade="all, delete-orphan",
+        order_by=lambda: (func.length(PSURSection.section_code), PSURSection.section_code),
     )
     documents = relationship(
         "PSURDocument",
@@ -1320,6 +1389,15 @@ class PSURPlan(CommonMixin, Base):
         primaryjoin="and_(Task.related_entity_type=='PSUR', foreign(Task.related_entity_id)==PSURPlan.id)",
         viewonly=True,
     )
+    workspace_report = relationship("PSURReport", back_populates="plan", uselist=False)
+
+    @property
+    def international_registration_date(self) -> date | None:
+        report = self.workspace_report
+        if report and (report.international_birth_date is not None or report.scope_provenance is not None):
+            return report.international_birth_date
+        choice = self.product.registration_date_choice if self.product else None
+        return choice.registration_date if choice and choice.substance_id == self.active_substance_id else None
 
 
 class PSURProduct(CommonMixin, Base):
@@ -1486,6 +1564,139 @@ class PSURDocument(CommonMixin, Base):
     )
 
 
+class PSURReport(Base):
+    __tablename__ = "tblPSURReportRecords"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    number = Column(Integer, primary_key=True, autoincrement=True)
+    plan_id = Column(String(36), ForeignKey("tblPSURPlans.psur_plan_id"), nullable=False, unique=True)
+    holder_id = Column(String(36), ForeignKey("tblPartners.id"))
+    scope = Column(JSON(none_as_null=True))
+    scope_key = Column(String(64), unique=True)
+    international_birth_date = Column(Date)
+    plan_note = Column(Text)
+    historical_facts = Column(JSON(none_as_null=True))
+    scope_provenance = Column(String(20))
+    schedule_document_id = Column(String(36))
+
+    plan = relationship(PSURPlan, back_populates="workspace_report")
+    holder = relationship(Partner)
+    versions = relationship("PSURReportVersion", order_by="PSURReportVersion.number")
+    events = relationship("PSURReportEvent", order_by="PSURReportEvent.id")
+    filing_records = relationship("PSURFiling", back_populates="report")
+
+    @property
+    def official_number(self):
+        return (self.historical_facts or {}).get("report_number")
+
+    @property
+    def recorded_versions(self):
+        return (self.historical_facts or {}).get("version_numbers", [])
+
+    @property
+    def version_numbers(self):
+        return sorted(set(self.recorded_versions).union(version.number for version in self.versions))
+
+    @property
+    def history_reference(self):
+        return (self.historical_facts or {}).get("history_reference")
+
+    @property
+    def duplicate_of(self):
+        return (self.historical_facts or {}).get("duplicate_of")
+
+    @property
+    def latest(self):
+        return self.versions[-1] if self.versions else None
+
+    @property
+    def status(self):
+        from app.psur_workspace import canonical_status
+
+        original = canonical_status(self.latest.status if self.latest else self.plan.status)
+        if original in {"accepted", "rejected", "archived"}:
+            return original
+        if any(filing.submission.submission_status.casefold() in {"submitted", "acknowledged"}
+               and (not self.latest or filing.version_id == self.latest.id)
+               for filing in self.filings):
+            return "submitted"
+        return original
+
+    @property
+    def filings(self):
+        return sorted(
+            (filing for filing in self.filing_records
+             if not filing.submission.is_deleted and filing.filing_date),
+            key=lambda filing: (filing.filing_date, filing.submission.created_at, filing.submission_id),
+        )
+
+    @property
+    def first_confirmed_filing(self):
+        return next((filing for filing in self.filings if filing.confirmed), None)
+
+    @property
+    def editable(self):
+        return not self.duplicate_of and self.status in {
+            "planned", "drafting",
+        } and not self.filings and (not self.latest or not self.latest.active_packages)
+
+
+class PSURReportVersion(Base):
+    __tablename__ = "tblPSURReportVersions"
+    __table_args__ = (
+        UniqueConstraint("report_number", "number", name="uq_psur_report_version"),
+        CheckConstraint(
+            "(receipt_id IS NULL AND filing_date IS NULL) OR (receipt_id IS NOT NULL AND filing_date IS NOT NULL)",
+            name="ck_psur_version_filing",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    report_number = Column(Integer, ForeignKey("tblPSURReportRecords.number"), nullable=False)
+    number = Column(Integer, nullable=False)
+    status = Column(String(20), nullable=False)
+    document_id = Column(String(36), ForeignKey("tblPSURDocuments.psur_document_id"))
+    receipt_id = Column(String(36), ForeignKey("tblPSURDocuments.psur_document_id"))
+    filing_date = Column(Date)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    document = relationship(PSURDocument, foreign_keys=[document_id])
+    receipt = relationship(PSURDocument, foreign_keys=[receipt_id])
+    regulatory_result = Column(JSON(none_as_null=True))
+    packages = relationship("PSURVersionPackage", order_by="PSURVersionPackage.revision")
+
+    @property
+    def active_packages(self):
+        return [package for package in self.packages if package.removal is None]
+
+    @property
+    def package(self):
+        """Only the latest revision can serve as the current package."""
+        latest = self.packages[-1] if self.packages else None
+        return latest if latest and latest.removal is None else None
+
+
+
+class PSURReportEvent(Base):
+    __tablename__ = "tblPSURReportEvents"
+    __table_args__ = (Index("ix_psur_report_events_report_number", "report_number"),)
+
+    id = Column(Integer, primary_key=True)
+    report_number = Column(Integer, ForeignKey("tblPSURReportRecords.number"), nullable=False)
+    version_id = Column(String(36), ForeignKey("tblPSURReportVersions.id"))
+    actor_id = Column(String(36), ForeignKey("tblUsers.id"))
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    event_date = Column(Date, nullable=False)
+    status_before = Column(String(50))
+    status_after = Column(String(50), nullable=False)
+    file_name = Column(String(255))
+    filing_date = Column(Date)
+    receipt_name = Column(String(255))
+    note = Column(Text)
+
+    version = relationship(PSURReportVersion)
+
+
 class Task(CommonMixin, Base):
     __tablename__ = "tblTasks"
     __table_args__ = (
@@ -1500,6 +1711,8 @@ class Task(CommonMixin, Base):
     status = Column(String(50), default="Open", nullable=False, index=True)
     priority = Column(String(50), default="Normal", nullable=False)
     due_date = Column(Date, nullable=True, index=True)
+    plan_event_type = Column(String(20), nullable=True)
+    due_precision = Column(String(10), nullable=True)
     assigned_to_user_id = Column(String(36), ForeignKey("tblUsers.id"), nullable=True)
     responsible_person = Column(String(255), nullable=True)
     related_entity_type = Column(String(100), nullable=True, index=True)
@@ -2753,6 +2966,156 @@ class Submission(CommonMixin, Base):
     case = relationship("Case", back_populates="submissions")
     recipient_partner = relationship("Partner", back_populates="submissions")
     submitted_by = relationship("User")
+    psur_filing = relationship("PSURFiling", back_populates="submission", uselist=False)
+
+    @property
+    def psur_report_number(self):
+        return self.psur_filing.report_number if self.psur_filing else None
+
+    @property
+    def psur_version_number(self):
+        return self.psur_filing.version.number if self.psur_filing and self.psur_filing.version else None
+
+    @property
+    def psur_ais_number(self):
+        return self.psur_filing.ais_number if self.psur_filing else None
+
+
+class PSURFiling(Base):
+    __tablename__ = "tblPSURFilings"
+
+    submission_id = Column(String(36), ForeignKey("tblSubmissions.id"), primary_key=True)
+    report_number = Column(Integer, ForeignKey("tblPSURReportRecords.number"), nullable=False, index=True)
+    version_id = Column(String(36), ForeignKey("tblPSURReportVersions.id"))
+    receipt_id = Column(String(36), ForeignKey("tblPSURDocuments.psur_document_id"))
+    report_document_id = Column(String(36), ForeignKey("tblPSURDocuments.psur_document_id"))
+    ais_number = Column(String(50))
+    request_key = Column(String(64), unique=True)
+    request_digest = Column(String(64))
+
+    submission = relationship(Submission, back_populates="psur_filing")
+    report = relationship(PSURReport, back_populates="filing_records")
+    version = relationship(PSURReportVersion)
+    receipt = relationship(PSURDocument, foreign_keys=[receipt_id])
+    report_document = relationship(PSURDocument, foreign_keys=[report_document_id])
+    additional_report_files = relationship("PSURFilingReportFile", order_by="PSURFilingReportFile.position",
+                                           cascade="all, delete-orphan")
+    changes = relationship("PSURFilingChange", order_by="PSURFilingChange.id")
+
+    @property
+    def report_documents(self):
+        return ([self.report_document] if self.report_document else []) + [
+            item.document for item in self.additional_report_files
+        ]
+
+    @property
+    def filing_date(self):
+        return self.submission.submitted_at.date() if self.submission.submitted_at else None
+
+    @property
+    def confirmed(self):
+        from app.routers.placeholders import resolve_document_path
+
+        receipt = self.receipt
+        if not receipt or receipt.is_deleted or receipt.psur_plan_id != self.report.plan_id:
+            return False
+        path = resolve_document_path(receipt.file_path)
+        return self.submission.submission_status.casefold() != "failed" and bool(path and path.is_file())
+
+
+class PSURFilingReportFile(Base):
+    __tablename__ = "tblPSURFilingReportFiles"
+
+    submission_id = Column(String(36), ForeignKey("tblPSURFilings.submission_id"), primary_key=True)
+    document_id = Column(String(36), ForeignKey("tblPSURDocuments.psur_document_id"), primary_key=True)
+    position = Column(Integer, nullable=False)
+
+    document = relationship(PSURDocument)
+
+
+class PSURFilingChange(Base):
+    __tablename__ = "tblPSURFilingChanges"
+
+    id = Column(Integer, primary_key=True)
+    submission_id = Column(String(36), ForeignKey("tblPSURFilings.submission_id"), nullable=False, index=True)
+    actor_id = Column(String(36), ForeignKey("tblUsers.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    reason = Column(Text, nullable=False)
+    before = Column(JSON, nullable=False)
+    after = Column(JSON, nullable=False)
+
+    actor = relationship(User)
+
+
+class PSURVersionPackage(Base):
+    __tablename__ = "tblPSURPackageRevisions"
+
+    version_id = Column(String(36), ForeignKey("tblPSURReportVersions.id"), primary_key=True)
+    revision = Column(Integer, primary_key=True)
+    author_id = Column(String(36), ForeignKey("tblUsers.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    manifest = Column(JSON, nullable=False)
+    checksum_sha256 = Column(String(64), nullable=False)
+
+    author = relationship(User)
+    decision = relationship("PSURPackageDecision", uselist=False)
+    removal = relationship("PSURPackageRemoval", uselist=False, lazy="joined")
+
+
+class PSURPackageDecision(Base):
+    __tablename__ = "tblPSURPackageRevisionDecisions"
+    __table_args__ = (ForeignKeyConstraint(
+        ["version_id", "revision"], ["tblPSURPackageRevisions.version_id", "tblPSURPackageRevisions.revision"],
+    ),)
+
+    version_id = Column(String(36), primary_key=True)
+    revision = Column(Integer, primary_key=True)
+    author_id = Column(String(36), ForeignKey("tblUsers.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    result = Column(String(20), nullable=False)
+    remarks = Column(Text)
+
+    author = relationship(User)
+
+
+class PSURPackageRemoval(Base):
+    __tablename__ = "tblPSURPackageRevisionRemovals"
+    __table_args__ = (ForeignKeyConstraint(
+        ["version_id", "revision"], ["tblPSURPackageRevisions.version_id", "tblPSURPackageRevisions.revision"],
+    ),)
+
+    version_id = Column(String(36), primary_key=True)
+    revision = Column(Integer, primary_key=True)
+    actor_id = Column(String(36), ForeignKey("tblUsers.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class LiteratureSource(CommonMixin, Base):
+    __tablename__ = "tblLiteratureSources"
+
+    name = Column(String(255), nullable=False)
+    source_key = Column(String(64), nullable=False, unique=True)
+    category = Column(String(20), nullable=False)
+    url = Column(String(1000), nullable=True)
+    sections = Column(JSON, nullable=False, default=list)
+
+
+class LiteratureWeeklySource(Base):
+    __tablename__ = "tblLiteratureWeeklySources"
+    __table_args__ = (
+        UniqueConstraint("week_start", "source_key", name="uq_literature_weekly_source"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    week_start = Column(Date, nullable=False)
+    source_key = Column(String(64), nullable=False)
+    name = Column(Text, nullable=False)
+    composition = Column(JSON, nullable=False)
+    outcomes = Column(JSON, nullable=False)
+    last_action = Column(JSON, nullable=True)
+    version = Column(Integer, nullable=False, default=1)
+
+    __mapper_args__ = {"version_id_col": version}
 
 
 class LiteratureMonitoringPlan(CommonMixin, Base):
@@ -2767,7 +3130,8 @@ class LiteratureMonitoringPlan(CommonMixin, Base):
     partner_id = Column(String(36), ForeignKey("tblPartners.id"), nullable=False, index=True)
     active_substance_id = Column(String(36), ForeignKey("tblSubstances.id"), nullable=True, index=True)
     monitoring_sources = Column(Text, nullable=False)
-    frequency = Column(String(50), default="monthly", nullable=False, index=True)
+    separate_forms = Column(Boolean, nullable=False, default=False, server_default=false())
+    frequency = Column(String(50), default="weekly", nullable=False, index=True)
     search_strategy = Column(Text, nullable=True)
     keywords = Column(Text, nullable=True)
     territory = Column(String(255), nullable=True)
@@ -3262,3 +3626,85 @@ class AuditTrail(CommonMixin, Base):
 
     case = relationship("Case", back_populates="audit_entries")
     user = relationship("User", back_populates="audit_entries")
+
+
+class SafetyReferenceDocument(Base):
+    __tablename__ = "tblSafetyReferenceDocuments"
+    __table_args__ = (
+        UniqueConstraint("product_id", "kind", "title_key", "country_code", "registration_key",
+                         name="uq_safety_reference_scope"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    product_id = Column(String(36), ForeignKey("tblProducts.id"), nullable=False)
+    kind = Column(String(12), nullable=False)
+    title = Column(String(255), nullable=False)
+    title_key = Column(String(512), nullable=False)
+    country_code = Column(String(2), nullable=False, default="")
+    registration_id = Column(String(36), ForeignKey("tblProductRegistrationCertificates.id"))
+    registration_key = Column(String(36), nullable=False, default="")
+    version = Column(Integer, nullable=False, default=1)
+    __mapper_args__ = {"version_id_col": version}
+
+    product = relationship(Product)
+    registration = relationship(ProductRegistrationCertificate)
+    revisions = relationship("SafetyReferenceRevision", order_by="SafetyReferenceRevision.number.desc()")
+
+    @property
+    def active_revision(self):
+        return next((row for row in self.revisions if row.status == "active"), None)
+
+
+class SafetyReferenceRevision(Base):
+    __tablename__ = "tblSafetyReferenceRevisions"
+    __table_args__ = (
+        UniqueConstraint("document_id", "number", name="uq_safety_reference_number"),
+        UniqueConstraint("document_id", "label", name="uq_safety_reference_label"),
+        CheckConstraint("status IN ('active', 'draft', 'archived')", name="ck_safety_reference_status"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    document_id = Column(String(36), ForeignKey("tblSafetyReferenceDocuments.id"), nullable=False)
+    number = Column(Integer, nullable=False)
+    label = Column(String(50), nullable=False)
+    status = Column(String(12), nullable=False)
+    effective_from = Column(Date)
+    effective_until = Column(Date)
+    source = Column(String(255))
+    change_summary = Column(Text)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_by = Column(String(36), ForeignKey("tblUsers.id"))
+
+    document = relationship(SafetyReferenceDocument, back_populates="revisions")
+    files = relationship("SafetyReferenceFile", order_by="SafetyReferenceFile.position")
+
+
+Index(
+    "uq_safety_reference_active", SafetyReferenceRevision.document_id, unique=True,
+    sqlite_where=SafetyReferenceRevision.status == "active",
+    postgresql_where=SafetyReferenceRevision.status == "active",
+)
+
+
+class SafetyReferenceFile(Base):
+    __tablename__ = "tblSafetyReferenceFiles"
+    __table_args__ = (UniqueConstraint("revision_id", "position", name="uq_safety_reference_file_position"),)
+
+    document_version_id = Column(String(36), ForeignKey("tblDocumentVersions.id"), primary_key=True)
+    revision_id = Column(String(36), ForeignKey("tblSafetyReferenceRevisions.id"), nullable=False)
+    position = Column(Integer, nullable=False)
+
+    document_version = relationship(DocumentVersion)
+    revision = relationship(SafetyReferenceRevision, back_populates="files")
+
+
+class PSURSafetyReference(Base):
+    __tablename__ = "tblPSURSafetyReferences"
+
+    plan_id = Column(String(36), ForeignKey("tblPSURPlans.psur_plan_id"), primary_key=True)
+    revision_id = Column(String(36), ForeignKey("tblSafetyReferenceRevisions.id"), primary_key=True)
+
+
+from app import workflow_models  # noqa: E402, F401
+from app import rmp_model  # noqa: E402, F401
+from app import case_workspace_models  # noqa: E402, F401

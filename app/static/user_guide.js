@@ -1,6 +1,13 @@
 (function () {
     "use strict";
 
+    // The detail card has its own steps; the queue tour describes other controls.
+    if (document.querySelector('[data-medical-card], [data-quality-card]')) {
+        const queueHelp = document.querySelector('[data-page-guide-open]');
+        if (queueHelp) { queueHelp.hidden = true; queueHelp.style.display = 'none'; }
+        return;
+    }
+
     const main = document.querySelector("main.app-content");
     const openButton = document.querySelector("[data-page-guide-open]");
     if (!main || !openButton || !window.bootstrap) {
@@ -87,10 +94,6 @@
     }[language];
 
     const purposes = {
-        dashboard: {
-            ru: "Начните с просроченных и ближайших задач, затем откройте объект, который требует внимания.",
-            en: "Start with overdue and upcoming tasks, then open the item that needs attention."
-        },
         partners: {
             ru: "Найдите или создайте партнёра, заполните его карточку, контакты и договоры, затем переходите к сверке.",
             en: "Find or create a partner, complete its profile, contacts and agreements, then proceed to reconciliation."
@@ -108,8 +111,8 @@
             en: "Upload a document, review extracted values and matches, correct uncertain fields, and confirm the import."
         },
         accounting_data: {
-            ru: "Выберите период и партнёра, проверьте начисления и статусы оплаты, затем откройте нужную запись.",
-            en: "Select a period and partner, review charges and payment statuses, then open the required record."
+            ru: "Выберите период и партнёра, проверьте активность и состав расчёта, затем скопируйте задание для коллег в Битриксе.",
+            en: "Select a period and partner, review activity and invoice calculations, then copy the task for your colleagues in Bitrix."
         },
         products: {
             ru: "Найдите или добавьте препарат, затем заполните держателя, договоры, вещества и регистрационные данные.",
@@ -130,6 +133,22 @@
         incoming_requests: {
             ru: "Откройте входящее сообщение, проверьте классификацию и связи, затем назначьте дальнейший маршрут обработки.",
             en: "Open an incoming message, verify its classification and links, then assign the next processing route."
+        },
+        message_journal: {
+            ru: "Выберите журнал в левом меню. В журнале входящих доступны восемь выборок и фильтры по дате получения, партнёру, каналу, статусу и содержанию. «Показать карточки» раскрывает связанные направления. «Состав выгрузки» показывает листы и столбцы, а «Выгрузить Excel» скачивает все отобранные записи со всех страниц. Остальные журналы пока находятся в разработке.",
+            en: "Choose a journal in the left menu. The incoming journal has eight selections and receipt date, partner, channel, status and search filters. Expand linked cards, inspect export contents or download all matching records across all pages. Other journals are under development."
+        },
+        quality_complaints: {
+            ru: "Здесь собраны обращения по качеству. Откройте сообщение для продолжения обработки или зарегистрируйте новое. Выгрузка включает только это направление с учётом выбранных фильтров.",
+            en: "Open a quality complaint to continue processing or register a new one. The download includes this route and respects the selected filters."
+        },
+        medical_requests: {
+            ru: "Здесь собраны медицинские запросы. Откройте сообщение для продолжения обработки или зарегистрируйте новое. Выгрузка включает только запросы с учётом выбранных фильтров.",
+            en: "Open a medical request to continue processing or register a new one. The download includes requests matching the selected filters."
+        },
+        other_messages: {
+            ru: "Здесь собраны сообщения направления «Другое». Откройте сообщение для продолжения обработки или зарегистрируйте новое. Выгрузка учитывает выбранные фильтры.",
+            en: "Open an Other message to continue processing or register a new one. The download respects the selected filters."
         },
         cases: {
             ru: "Для нового ИСНР нажмите «Зарегистрировать сообщение» и выберите в общей форме направление «НЯ и особые ситуации». В существующем ИСНР последовательно заполните данные, добавьте follow-up при необходимости и подготовьте отправку.",
@@ -344,11 +363,8 @@
 
     const h1 = main.querySelector("h1");
     const pageHeader = h1 && (h1.closest("header") || h1.closest(".d-flex.mb-3") || h1.parentElement);
-    const constrainedPageGrid = pageHeader && pageHeader.closest(".pv-home");
-    if (pageKey !== "safety_reports") {
-        if (constrainedPageGrid && constrainedPageGrid.parentElement) {
-            constrainedPageGrid.insertAdjacentElement("beforebegin", summary);
-        } else if (pageHeader && pageHeader.parentElement) {
+    if (!["safety_reports", "message_journal", "safety_reference", "accounting_data"].includes(pageKey) && !pageKey.startsWith("journal_")) {
+        if (pageHeader && pageHeader.parentElement) {
             pageHeader.insertAdjacentElement("afterend", summary);
         } else {
             main.prepend(summary);
@@ -462,11 +478,6 @@
         if (event.key === "ArrowRight") showStep(activeStep + 1);
         if (event.key === "ArrowLeft") showStep(activeStep - 1);
     });
-
-    main.querySelectorAll(".icon-only[title], .icon-button[title]").forEach((button) => {
-        if (!button.getAttribute("aria-label")) button.setAttribute("aria-label", button.getAttribute("title"));
-    });
-    main.querySelectorAll("[required]").forEach((field) => field.setAttribute("aria-required", "true"));
 
     if (window.lucide) window.lucide.createIcons();
 })();

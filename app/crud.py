@@ -2,13 +2,14 @@ import csv
 import io
 import json
 from datetime import date, datetime, timedelta, timezone
+from math import isfinite
 from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.orm.exc import StaleDataError
-from app.concurrency import require_version
+from app.concurrency import lock_snapshot_inputs, require_version
 
 from app import schemas
 from app.audit import log_audit
@@ -78,7 +79,9 @@ from app.models import (
     PSMFDocumentLink,
     PSURCase,
     PSURDocument,
+    PSURReport,
     PSURPartnerRequest,
+    PSURFiling,
     PSURPlan,
     PSURProduct,
     PSURSection,
@@ -91,11 +94,13 @@ from app.models import (
     SOPVersion,
     Submission,
     Substance,
+    SubstanceRegistrationDate,
     Task,
     User,
     UserRole,
     utcnow,
 )
+from app.psur_sections import LEGACY_SECTIONS, PSUR_SECTIONS_20261125
 from app.rbac import LEGACY_ROLE_MAP
 from app.reconciliation_excel import build_xlsx
 from app.workflow import validate_case_status, validate_icsr_transition
@@ -206,6 +211,7 @@ def log_delete_event(
     case_id: str | None = None,
     user_id: str | None = None,
     delete_reason: str | None = None,
+    comment: str | None = None,
 ) -> None:
     log_audit(
         db,
@@ -217,7 +223,7 @@ def log_delete_event(
         old_value=False,
         new_value=True,
         change_reason=delete_reason,
-        comment=delete_reason,
+        comment=comment or delete_reason,
         user_id=user_id or audit_user_id(db),
     )
 
@@ -786,7 +792,6 @@ def update_role_permissions(
 def list_partners(db: Session) -> list[Partner]:
     status_order = case(
         (Partner.partner_type == "fn", 0),
-        (Partner.partner_type == "registration_in_progress", 1),
         (Partner.partner_type == "archive", 2),
         else_=1,
     )
@@ -1024,6 +1029,7 @@ def delete_partner(
 def list_substances(db: Session) -> list[Substance]:
     return (
         db.query(Substance)
+        .options(selectinload(Substance.registration_date_entries))
         .filter(Substance.is_deleted.is_(False))
         .order_by(Substance.substance_name)
         .all()
@@ -1079,13 +1085,37 @@ def get_or_create_substance(
     return substance
 
 
+def _set_substance_registration_dates(db: Session, substance: Substance, dates: list[date]) -> None:
+    existing = {row.registration_date: row for row in substance.registration_date_entries}
+    requested = set(dates)
+    removed_ids = [row.id for day, row in existing.items() if row.is_shared and day not in requested]
+    if removed_ids and db.query(Product.id).filter(
+        Product.international_registration_date_id.in_(removed_ids)
+    ).first():
+        raise ValueError("Reassign the registration date on linked products before removing it.")
+
+    entries = [row for day, row in existing.items() if not row.is_shared or day in requested]
+    for day in sorted(requested):
+        row = existing.get(day)
+        if row:
+            row.is_shared = True
+        else:
+            entries.append(SubstanceRegistrationDate(registration_date=day, is_shared=True))
+    substance.registration_date_entries = sorted(entries, key=lambda row: row.registration_date)
+
+
+
 def create_substance(db: Session, payload: schemas.SubstanceCreate) -> Substance:
     data = clean_form_data(model_data(payload))
+    dates = data.pop("international_registration_dates", None)
     data["substance_name_normalized"] = data.get("substance_name_normalized") or normalize_text(
         data.get("substance_name")
     )
     substance = Substance(**data)
     db.add(substance)
+    if dates is not None:
+        _set_substance_registration_dates(db, substance, dates)
+        data["international_registration_dates"] = [day.isoformat() for day in sorted(set(dates))]
     db.flush()
     log_create_event(
         db,
@@ -1104,6 +1134,7 @@ def update_substance(
     payload: schemas.SubstanceCreate,
 ) -> Substance:
     data = clean_form_data(model_data(payload))
+    dates = data.pop("international_registration_dates", None)
     data["substance_name_normalized"] = data.get("substance_name_normalized") or normalize_text(
         data.get("substance_name")
     )
@@ -1111,6 +1142,12 @@ def update_substance(
     for field, value in data.items():
         setattr(substance, field, value)
     substance.version += 1
+    if dates is not None:
+        old_values["international_registration_dates"] = [
+            row.registration_date.isoformat() for row in substance.international_registration_dates
+        ]
+        _set_substance_registration_dates(db, substance, dates)
+        data["international_registration_dates"] = [day.isoformat() for day in sorted(set(dates))]
     log_field_changes(
         db,
         entity_type="Substance",
@@ -1170,6 +1207,7 @@ def list_products(db: Session) -> list[Product]:
         db.query(Product)
         .options(
             joinedload(Product.dosage_form_ref),
+            joinedload(Product.registration_date_choice),
             joinedload(Product.mah_partner),
             selectinload(Product.contracts).joinedload(Contract.partner),
             selectinload(Product.registration_certificates),
@@ -1236,6 +1274,7 @@ def get_product(db: Session, product_id: str) -> Product | None:
         db.query(Product)
         .options(
             joinedload(Product.dosage_form_ref),
+            joinedload(Product.registration_date_choice),
             selectinload(Product.registration_certificates),
             selectinload(Product.partner_registration_links)
             .joinedload(PartnerProductRegistrationLink.partner),
@@ -1406,6 +1445,16 @@ def _sync_product_registration_legacy_fields(product: Product) -> None:
             product.authorization_status = current.status
 
 
+def registration_partner_ids(product: Product, certificate_id: str | None = None) -> set[str]:
+    partner_ids = {
+        link.partner_id for link in product.partner_registration_links
+        if not link.is_deleted and (certificate_id is None or link.registration_certificate_id in {None, certificate_id})
+    }
+    if product.mah_partner_id:
+        partner_ids.add(product.mah_partner_id)
+    return partner_ids
+
+
 def list_product_registration_certificates(
     db: Session,
     *,
@@ -1413,7 +1462,10 @@ def list_product_registration_certificates(
 ) -> list[ProductRegistrationCertificate]:
     query = (
         db.query(ProductRegistrationCertificate)
-        .options(joinedload(ProductRegistrationCertificate.product))
+        .options(
+            joinedload(ProductRegistrationCertificate.product).joinedload(Product.mah_partner),
+            joinedload(ProductRegistrationCertificate.product).selectinload(Product.partner_registration_links),
+        )
         .filter(ProductRegistrationCertificate.is_deleted.is_(False))
     )
     if product_id:
@@ -1568,6 +1620,18 @@ def _clean_registration_certificate_payload(
     )
     if duplicate and duplicate.id != current_id:
         raise ValueError("Registration certificate already exists for this product.")
+    if "replaces_registration_id" in data:
+        lock_snapshot_inputs(db, ("ProductRegistrationCertificate",))
+        previous_id = data["replaces_registration_id"]
+        if previous_id and get_product_registration_certificate(db, previous_id) is None:
+            raise ValueError("Выберите предыдущее регистрационное удостоверение.")
+        visited = {current_id}
+        while previous_id:
+            if previous_id in visited:
+                raise ValueError("Связь замены РУ образует цикл.")
+            visited.add(previous_id)
+            previous = db.get(ProductRegistrationCertificate, previous_id)
+            previous_id = previous.replaces_registration_id if previous else None
     data["registration_number"] = registration_number
     data["status"] = (data.get("status") or "active").strip()
     data["country_code"] = (data.get("country_code") or "").strip().upper() or None
@@ -1627,6 +1691,12 @@ def delete_product_registration_certificate(
     deleted_by_user_id: str | None = None,
     delete_reason: str | None = None,
 ) -> ProductRegistrationCertificate:
+    lock_snapshot_inputs(db, ("ProductRegistrationCertificate",))
+    if db.query(ProductRegistrationCertificate.id).filter(
+        ProductRegistrationCertificate.replaces_registration_id == certificate.id,
+        ProductRegistrationCertificate.is_deleted.is_(False),
+    ).first():
+        raise ValueError("Это РУ указано как предыдущее. Сначала уточните связь в новом РУ.")
     product = get_product(db, certificate.product_id)
     certificate.is_deleted = True
     certificate.is_active = False
@@ -1896,10 +1966,78 @@ def unlink_product_from_contract(
     return link
 
 
-def create_product(db: Session, payload: schemas.ProductCreate) -> Product:
+def _product_registration_date_choice(
+    db: Session, substance: Substance | None, date_id: str | None, *, current_choice_id: str | None = None,
+) -> SubstanceRegistrationDate | None:
+    if not date_id:
+        return None
+    choice = db.get(SubstanceRegistrationDate, date_id)
+    if (not choice or not substance or choice.substance_id != substance.id
+            or (not choice.is_shared and choice.id != current_choice_id)):
+        raise ValueError("Choose a registration date from the selected substance.")
+    return choice
+
+
+def _record_product_registration_date(
+    db: Session, substance: Substance, registration_date: date, *, share: bool,
+) -> SubstanceRegistrationDate:
+    shared_dates = substance.international_registration_dates
+    choice = next(
+        (row for row in substance.registration_date_entries if row.registration_date == registration_date), None,
+    )
+    if shared_dates and (not choice or not choice.is_shared):
+        raise ValueError("A registration date is now available in the INN catalogue. Select it in Product details.")
+    if not choice:
+        choice = SubstanceRegistrationDate(registration_date=registration_date, is_shared=False)
+        substance.registration_date_entries.append(choice)
+    if not share:
+        return choice
+
+    if not choice.is_shared:
+        choice.is_shared = True
+        substance.version += 1
+        log_field_changes(
+            db, entity_type="Substance", entity_id=substance.id,
+            old_values={"international_registration_dates": [row.registration_date.isoformat() for row in shared_dates]},
+            new_values={"international_registration_dates": [registration_date.isoformat()]},
+        )
+    products = (
+        db.query(Product)
+        .join(ProductSubstance)
+        .filter(
+            Product.is_deleted.is_(False),
+            Product.international_registration_date_id.is_(None),
+            ProductSubstance.substance_id == substance.id,
+            ProductSubstance.substance_role == "active",
+            ProductSubstance.is_primary.is_(True),
+            ProductSubstance.is_active.is_(True),
+            ProductSubstance.is_deleted.is_(False),
+        )
+        .all()
+    )
+    actor_id = audit_user_id(db)
+    for product in products:
+        product.registration_date_choice = choice
+        product.updated_by = actor_id
+        product.version += 1
+        log_field_changes(
+            db, entity_type="Product", entity_id=product.id,
+            old_values={"international_registration_date": None},
+            new_values={"international_registration_date": registration_date},
+        )
+    return choice
+
+
+def create_product(
+    db: Session, payload: schemas.ProductCreate, *, pv_contract_not_applicable: bool | None = None,
+    entered_registration_date: date | None = None, share_registration_date: bool = False,
+) -> Product:
     data = clean_form_data(model_data(payload))
     active_substance = data.pop("active_substance", None)
     active_substance_id = data.pop("active_substance_id", None)
+    registration_date_id = data.pop("international_registration_date_id", None)
+    if pv_contract_not_applicable is not None:
+        data["pv_contract_not_applicable"] = pv_contract_not_applicable
     _sync_product_dosage_form(db, data)
     if not data.get("product_code"):
         data["product_code"] = generate_product_code(db)
@@ -1912,6 +2050,14 @@ def create_product(db: Session, payload: schemas.ProductCreate) -> Product:
     db.flush()
 
     substance = _payload_active_substance(db, active_substance_id, active_substance)
+    if entered_registration_date:
+        if not substance:
+            raise ValueError("Choose an INN before adding a product.")
+        choice = _record_product_registration_date(db, substance, entered_registration_date, share=share_registration_date)
+    else:
+        choice = _product_registration_date_choice(db, substance, registration_date_id)
+    if choice:
+        product.registration_date_choice = choice
     if substance:
         link = _new_product_substance_link(product, substance)
         db.add(link)
@@ -1931,6 +2077,8 @@ def create_product(db: Session, payload: schemas.ProductCreate) -> Product:
     audit_data = dict(data)
     if substance:
         audit_data["active_substance_id"] = substance.id
+    if choice:
+        audit_data["international_registration_date"] = choice.registration_date
     log_create_event(
         db,
         entity_type="Product",
@@ -1948,6 +2096,7 @@ def update_product(
     data = clean_form_data(model_data(payload))
     data.pop("active_substance", None)
     data.pop("active_substance_id", None)
+    data.pop("international_registration_date_id", None)
     _sync_product_dosage_form(db, data)
     data["product_name_normalized"] = data.get("product_name_normalized") or normalize_text(
         data.get("product_name")
@@ -1979,6 +2128,7 @@ def set_product_active_substance(
     product: Product,
     substance_id: str | None,
     *,
+    international_registration_date_id: str | None = None,
     commit: bool = True,
 ) -> Product:
     substance = None
@@ -1986,6 +2136,15 @@ def set_product_active_substance(
         substance = get_substance(db, substance_id)
         if not substance or substance.is_deleted:
             raise ValueError("Substance not found.")
+
+    previous_choice = product.registration_date_choice
+    choice = _product_registration_date_choice(
+        db, substance, international_registration_date_id,
+        current_choice_id=previous_choice.id if previous_choice else None,
+    )
+    if (international_registration_date_id is None and previous_choice and substance
+            and previous_choice.substance_id == substance.id):
+        choice = previous_choice
 
     current_primary_links = (
         db.query(ProductSubstance)
@@ -2009,7 +2168,16 @@ def set_product_active_substance(
         )
 
     actor_id = audit_user_id(db)
-    changed = False
+    changed = previous_choice != choice
+    if changed:
+        product.registration_date_choice = choice
+        log_field_changes(
+            db,
+            entity_type="Product",
+            entity_id=product.id,
+            old_values={"international_registration_date": previous_choice.registration_date if previous_choice else None},
+            new_values={"international_registration_date": choice.registration_date if choice else None},
+        )
     for link in current_primary_links:
         if target_link and link.id == target_link.id:
             continue
@@ -2113,7 +2281,7 @@ def delete_product(
 def contract_sort_key(contract: Contract) -> tuple[bool, int, int, str]:
     return (
         not contract.is_current,
-        -(contract.valid_until.toordinal() if contract.valid_until else 0),
+        -(contract.valid_until or date.max).toordinal(),
         -(contract.contract_date.toordinal() if contract.contract_date else 0),
         contract.contract_number or "",
     )
@@ -2137,6 +2305,7 @@ def contract_search_text(contract: Contract) -> str:
         [
             contract.contract_number or "",
             contract.contract_type or "",
+            contract.subject or "",
             contract.partner.partner_name if contract.partner else "",
             products,
             contract.parent_contract.contract_number if contract.parent_contract else "",
@@ -2280,6 +2449,7 @@ def prepare_contract_data(
     data: dict[str, Any],
     *,
     current_contract_id: str | None = None,
+    addendum_product_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     if data.get("contract_date") and data.get("valid_until"):
         if data["valid_until"] < data["contract_date"]:
@@ -2328,6 +2498,9 @@ def prepare_contract_data(
             if current_contract
             else contract_product_ids(parent_contract)
         )
+        if addendum_product_ids:
+            validate_contract_product_ids(db, addendum_product_ids)
+            parent_product_ids = list(dict.fromkeys([*parent_product_ids, *addendum_product_ids]))
         data["partner_id"] = parent_contract.partner_id
         data["product_ids"] = parent_product_ids
         data["product_id"] = parent_product_ids[0] if parent_product_ids else parent_contract.product_id
@@ -2362,8 +2535,19 @@ def prepare_contract_data(
     return data
 
 
-def create_contract(db: Session, payload: schemas.ContractCreate) -> Contract:
-    data = prepare_contract_data(db, contract_payload_data(payload))
+def create_contract(
+    db: Session,
+    payload: schemas.ContractCreate,
+    *,
+    addendum_product_ids: list[str] | None = None,
+    additional_content_kinds: list[str] | None = None,
+    is_financial_revision: bool = False,
+) -> Contract:
+    data = prepare_contract_data(db, contract_payload_data(payload), addendum_product_ids=addendum_product_ids)
+    if additional_content_kinds:
+        data["additional_content_kinds"] = additional_content_kinds
+    if is_financial_revision:
+        data["is_financial_revision"] = True
     product_ids = data.pop("product_ids")
     actor_id = audit_user_id(db)
     contract = Contract(**data, created_by=actor_id, updated_by=actor_id)
@@ -2455,6 +2639,16 @@ def list_accounting_services(db: Session, *, active_only: bool = True) -> list[A
 
 def get_accounting_service(db: Session, service_id: str) -> AccountingService | None:
     return db.query(AccountingService).filter(AccountingService.id == service_id).first()
+
+
+def parse_tariff_amount(value: str) -> float:
+    try:
+        amount = float(value.strip().replace(",", "."))
+    except ValueError as exc:
+        raise ValueError("Введите сумму числом.") from exc
+    if not isfinite(amount) or amount < 0:
+        raise ValueError("Сумма должна быть конечным числом не меньше нуля.")
+    return amount
 
 
 def list_accounting_periods(
@@ -2632,6 +2826,7 @@ def upsert_contract_accounting_tariff(
     comment: str | None = None,
     tariff_id: str | None = None,
     is_active: bool = True,
+    restore_deleted: bool = False,
 ) -> ContractAccountingTariff:
     contract = get_contract(db, contract_id)
     if not contract or contract.partner_id != partner_id:
@@ -2646,6 +2841,10 @@ def upsert_contract_accounting_tariff(
             .filter(ContractAccountingTariff.id == tariff_id, ContractAccountingTariff.is_deleted.is_(False))
             .first()
         )
+    if not tariff and restore_deleted:
+        tariff = db.query(ContractAccountingTariff).filter_by(
+            contract_id=contract_id, service_id=service_id,
+        ).first()
     if not tariff:
         tariff = get_contract_accounting_tariff(db, contract_id, service_id)
     data = {
@@ -2658,6 +2857,8 @@ def upsert_contract_accounting_tariff(
         "is_active": is_active,
     }
     if tariff:
+        if tariff.is_deleted:
+            data.update(is_deleted=False, deleted_at=None, deleted_by=None, delete_reason=None)
         old_values = {field: getattr(tariff, field, None) for field in data}
         for field, value in data.items():
             setattr(tariff, field, value)
@@ -3619,7 +3820,7 @@ def get_safety_report(db: Session, report_id: str) -> SafetyReport | None:
     )
 
 
-def create_safety_report(db: Session, payload: schemas.SafetyReportCreate) -> SafetyReport:
+def create_safety_report(db: Session, payload: schemas.SafetyReportCreate, *, checksums=()) -> SafetyReport:
     data = clean_form_data(model_data(payload))
     from app.concurrency import lock_snapshot_inputs, ONBOARDING_INPUTS
     from app.duplicates import DuplicateMessageError, message_candidates, message_fingerprint
@@ -3634,10 +3835,12 @@ def create_safety_report(db: Session, payload: schemas.SafetyReportCreate) -> Sa
     allow_duplicate = data.pop("allow_duplicate_message", False)
     allow_contact_duplicate = data.pop("allow_duplicate_contact", False)
     save_sender = data.pop("save_sender_contact", False)
-    matches = message_candidates(db, text=data.get("original_text") or data.get("raw_text"), received_date=data.get("received_date"),
-                                 sender_email=data.get("sender_email"), sender_phone=data.get("sender_phone"))
-    if matches and not allow_duplicate:
-        raise DuplicateMessageError(matches)
+    if not allow_duplicate:
+        matches = message_candidates(db, text=data.get("original_text") or data.get("raw_text"),
+            received_date=data.get("received_date"), sender_email=data.get("sender_email"),
+            sender_phone=data.get("sender_phone"), checksums=checksums)
+        if matches:
+            raise DuplicateMessageError(matches)
     product_ids = validate_message_product_ids(db, data.pop("product_ids", []))
     prepare_message_contacts(db, data, save_sender=save_sender, allow_duplicate=allow_contact_duplicate)
     data["content_fingerprint"] = message_fingerprint(data.get("original_text") or data.get("raw_text"))
@@ -4419,10 +4622,21 @@ def add_case_product(db: Session, case: Case, payload: schemas.CaseProductCreate
     return case_product
 
 
-def add_reaction(db: Session, case: Case, payload: schemas.ReactionCreate) -> Reaction:
+def add_reaction(
+    db: Session, case: Case, payload: schemas.ReactionCreate, *, meddra_selection: str | None = None
+) -> Reaction:
     assert_case_editable(case)
+    from app import meddra
     from app.reaction_semantics import prepare_manual
-    data = prepare_manual(clean_form_data(model_data(payload)))
+    data = clean_form_data(model_data(payload))
+    if meddra_selection:
+        coding, language = meddra.resolve_selection(meddra_selection)
+        data.update(coding.fields())
+    data = prepare_manual(data)
+    if meddra_selection:
+        origin = dict(origin=meddra.DICTIONARY_ORIGIN, version=coding.meddra_version,
+                      language=language, author_id=audit_user_id(db), confirmed_at=utcnow().isoformat())
+        data["current_sources_json"] = json.dumps(dict.fromkeys(meddra.CODING_FIELDS, origin), ensure_ascii=False)
     reaction = Reaction(case_id=case.id, **data)
     db.add(reaction)
     if reaction.is_serious:
@@ -4440,12 +4654,38 @@ def add_reaction(db: Session, case: Case, payload: schemas.ReactionCreate) -> Re
     return reaction
 
 
-def update_reaction(db: Session, case: Case, reaction: Reaction, payload: schemas.ReactionUpdate) -> Reaction:
+def update_reaction(
+    db: Session, case: Case, reaction: Reaction, payload: schemas.ReactionUpdate,
+    *, meddra_selection: str | None = None,
+) -> Reaction:
+    from app import meddra
     from app.reaction_semantics import CRITERIA, aggregate
     assert_case_editable(case)
     data = clean_form_data(payload.model_dump(exclude_unset=True))
     reason = data.pop("change_reason")
+    origins = json.loads(reaction.current_sources_json or "{}")
+    author_id = audit_user_id(db)
+    confirmed_at = utcnow().isoformat()
+    dictionary_origins = {}
+    if meddra_selection:
+        coding, language = meddra.resolve_selection(meddra_selection)
+        data.update(coding.fields())
+        origin = dict(origin=meddra.DICTIONARY_ORIGIN, version=coding.meddra_version,
+                      language=language, author_id=author_id, confirmed_at=confirmed_at, reason=reason)
+        dictionary_origins = dict.fromkeys(meddra.CODING_FIELDS, origin)
+    else:
+        for field in meddra.CODING_FIELDS:
+            if (field in data and data[field] == getattr(reaction, field)
+                    and origins.get(field, {}).get("origin") == meddra.DICTIONARY_ORIGIN):
+                del data[field]
+        if any(field in data and data[field] != getattr(reaction, field)
+               for field in ("meddra_llt_code", "meddra_pt_code", "meddra_version")):
+            for field in ("meddra_soc_code", "meddra_soc_name"):
+                if origins.get(field, {}).get("origin") == meddra.DICTIONARY_ORIGIN:
+                    data.setdefault(field, None)
     before = {k:getattr(reaction,k) for k in data}
+    if any(field in data for field in meddra.CODING_FIELDS):
+        before["current_sources_json"] = reaction.current_sources_json
     before["interpretation_profile"] = reaction.interpretation_profile
     before["reviewed_fields_json"] = reaction.reviewed_fields_json
     before["reported_seriousness"] = reaction.reported_seriousness
@@ -4463,8 +4703,8 @@ def update_reaction(db: Session, case: Case, reaction: Reaction, payload: schema
         reaction.is_serious = aggregate(values,reaction.reported_seriousness)
     reaction.reviewed_fields_json = json.dumps(sorted(reviewed))
     reaction.interpretation_profile = "manual-reaction-v1"
-    origins=json.loads(reaction.current_sources_json or '{}')
-    origins.update({k:dict(origin='manual',author_id=audit_user_id(db),confirmed_at=utcnow().isoformat(),reason=reason) for k in data})
+    origins.update({k:dict(origin='manual',author_id=author_id,confirmed_at=confirmed_at,reason=reason) for k in data})
+    origins.update(dictionary_origins)
     reaction.current_sources_json=json.dumps(origins,ensure_ascii=False)
     from app.clinical_data import sync_reaction_edit
     sync_reaction_edit(db, reaction, data, audit_user_id(db))
@@ -4717,6 +4957,7 @@ def create_attachment(
     related_object_id: str | None = None,
     partner_id: str | None = None,
     product_id: str | None = None,
+    registration_certificate_id: str | None = None,
     mime_type: str | None = None,
     file_size_bytes: int | None = None,
     storage_path: str | None = None,
@@ -4748,6 +4989,7 @@ def create_attachment(
         related_object_id=related_object_id,
         partner_id=partner_id,
         product_id=product_id,
+        registration_certificate_id=registration_certificate_id,
         mime_type=mime_type,
         file_size_bytes=file_size_bytes,
         storage_path=storage_path,
@@ -4787,6 +5029,7 @@ def create_attachment(
             "related_object_id": related_object_id,
             "partner_id": partner_id,
             "product_id": product_id,
+            "registration_certificate_id": registration_certificate_id,
             "mime_type": mime_type,
             "file_size_bytes": file_size_bytes,
             "storage_path": storage_path,
@@ -4983,6 +5226,14 @@ def delete_attachment(
     deleted_by_user_id: str | None = None,
     delete_reason: str | None = None,
 ) -> Attachment:
+    from app.medical_requests import pinned_document
+    from app.quality_complaints import pinned_document as pinned_quality_document
+    if pinned_quality_document(db, attachment.id):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="Документ включён в сохранённую версию обращения по качеству. Его история должна быть сохранена.")
+    if pinned_document(db, attachment.id):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="Документ включён в сохранённую версию медицинского запроса. Его история должна быть сохранена.")
     attachment.is_deleted = True
     attachment.is_active = False
     attachment.deleted_at = utcnow()
@@ -5021,7 +5272,8 @@ def validate_submission_references(data: dict[str, Any]) -> None:
 def list_submissions(db: Session) -> list[Submission]:
     return (
         db.query(Submission)
-        .options(joinedload(Submission.case), joinedload(Submission.recipient_partner))
+        .options(joinedload(Submission.case), joinedload(Submission.recipient_partner),
+                 joinedload(Submission.psur_filing).joinedload(PSURFiling.version))
         .filter(Submission.is_deleted.is_(False))
         .order_by(Submission.created_at.desc())
         .all()
@@ -5060,6 +5312,8 @@ def create_submission(db: Session, payload: schemas.SubmissionCreate) -> Submiss
             raise ValueError("Selected PSUR was not found.")
         if expected_object_version is not None:
             require_version(plan, expected_object_version)
+        if data.get("submitted_at") or data.get("acknowledged_at") or data.get("submission_status") not in {"planned", "ready", None}:
+            raise ValueError("Регистрируйте фактическую подачу ПООБ в карточке комплекта /api/psur/reports/{number}/filings.")
         # Reserve the parent version in the same transaction as the submission.
         # This catches a concurrent status change or deletion at flush.
         plan.version += 1
@@ -5107,6 +5361,8 @@ def update_submission_status(
     payload: schemas.SubmissionStatusUpdate,
 ) -> Submission:
     require_version(submission, payload.expected_version)
+    if submission.pbrer_id:
+        raise ValueError("Исправляйте подачу ПООБ в карточке комплекта /api/psur/reports/{number}/filings.")
     old_values = {
         "submission_status": submission.submission_status,
         "submission_number": submission.submission_number,
@@ -5164,21 +5420,6 @@ def update_submission_status(
     db.refresh(submission)
     return submission
 
-
-PSUR_DEFAULT_SECTIONS = [
-    ("1", "General product information"),
-    ("2", "Reporting period and data lock point"),
-    ("3", "Products covered by the report"),
-    ("4", "Summary of ICSR cases"),
-    ("5", "Serious cases"),
-    ("6", "Non-serious cases"),
-    ("7", "New safety information"),
-    ("8", "Signals"),
-    ("9", "Regulatory actions"),
-    ("10", "Product information changes"),
-    ("11", "Benefit-risk conclusion"),
-    ("12", "Appendices"),
-]
 
 PSUR_ENTITY_TYPES = {
     "PSURPlan",
@@ -5252,7 +5493,8 @@ def create_psur_default_sections(db: Session, psur_plan: PSURPlan) -> None:
         for section in psur_plan.sections
         if not section.is_deleted
     }
-    for section_code, section_title in PSUR_DEFAULT_SECTIONS:
+    template = LEGACY_SECTIONS if psur_plan.psur_type == "Local Safety Report" else PSUR_SECTIONS_20261125
+    for section_code, section_title in template:
         if section_code in existing_codes:
             continue
         db.add(
@@ -5266,7 +5508,7 @@ def create_psur_default_sections(db: Session, psur_plan: PSURPlan) -> None:
 
 def create_psur_plan(
     db: Session,
-    payload: schemas.PSURPlanCreate,
+    payload: schemas.PSURPlanCreate | schemas.PSURArchivedPlanCreate,
     *,
     created_by_user_id: str | None = None,
 ) -> PSURPlan:
@@ -5290,7 +5532,9 @@ def create_psur_plan(
             )
         )
 
-    create_psur_default_sections(db, plan)
+    db.add(PSURReport(plan_id=plan.id))
+    if plan.status.casefold() != "archived":
+        create_psur_default_sections(db, plan)
     log_create_event(
         db,
         entity_type="PSURPlan",
@@ -5361,6 +5605,15 @@ def delete_psur_plan(
     deleted_by_user_id: str | None = None,
     delete_reason: str | None = None,
 ) -> PSURPlan:
+    report = db.query(PSURReport).filter_by(plan_id=plan.id).first()
+    audit_comment = delete_reason
+    if report:
+        # Release the unique scope so a corrected plan can be entered after deletion.
+        report.scope_key = None
+        card = f"Карточка ПООБ № {report.number}"
+        if report.official_number:
+            card += f" (номер отчёта {report.official_number})"
+        audit_comment = f"{card} · {delete_reason}" if delete_reason else card
     plan.is_deleted = True
     plan.is_active = False
     plan.deleted_at = utcnow()
@@ -5373,6 +5626,7 @@ def delete_psur_plan(
         entity_id=plan.id,
         user_id=deleted_by_user_id,
         delete_reason=delete_reason,
+        comment=audit_comment,
     )
     db.commit()
     db.refresh(plan)
@@ -5452,6 +5706,8 @@ def create_task(
     data = clean_form_data(model_data(payload))
     actor_id = created_by_user_id or audit_user_id(db)
     task = Task(**data, created_by=actor_id, updated_by=actor_id)
+    if task.status in {"completed", "Completed"}:
+        task.completed_at = utcnow()
     db.add(task)
     db.flush()
     log_create_event(
@@ -5495,21 +5751,41 @@ def update_task_status(
     status: str,
     changed_by_user_id: str | None = None,
 ) -> Task:
-    old_values = {"status": task.status}
-    task.status = status
+    return update_task(
+        db,
+        task,
+        {"status": status},
+        action="status_change",
+        changed_by_user_id=changed_by_user_id,
+    )
+
+
+def update_task(
+    db: Session,
+    task: Task,
+    changes: dict[str, Any],
+    *,
+    action: str = "edit",
+    changed_by_user_id: str | None = None,
+) -> Task:
+    new_values = clean_form_data(changes)
+    old_values = {field: getattr(task, field) for field in new_values}
+    for field, value in new_values.items():
+        setattr(task, field, value)
     task.updated_by = changed_by_user_id or audit_user_id(db)
-    if status in {"completed", "Completed"} and not task.completed_at:
-        task.completed_at = utcnow()
-    elif status not in {"completed", "Completed"}:
-        task.completed_at = None
+    if "status" in new_values and (action == "status_change" or old_values["status"] != task.status):
+        if task.status in {"completed", "Completed"} and not task.completed_at:
+            task.completed_at = utcnow()
+        elif task.status not in {"completed", "Completed"}:
+            task.completed_at = None
     task.version += 1
     log_field_changes(
         db,
         entity_type="Task",
         entity_id=task.id,
         old_values=old_values,
-        new_values={"status": task.status},
-        action="status_change",
+        new_values=new_values,
+        action=action,
         user_id=task.updated_by,
     )
     db.commit()
@@ -5639,8 +5915,17 @@ def create_incoming_request(
     payload: schemas.IncomingRequestCreate,
     *,
     created_by_user_id: str | None = None,
+    allow_duplicate_message: bool = False,
 ) -> IncomingRequest:
+    from app.concurrency import ONBOARDING_INPUTS, lock_snapshot_inputs
+    from app.duplicates import DuplicateMessageError, message_candidates
+
     data = clean_form_data(model_data(payload))
+    lock_snapshot_inputs(db, ONBOARDING_INPUTS + ("SafetyReport",))
+    if not allow_duplicate_message:
+        matches = message_candidates(db, text=data.get("source_text"), received_date=data.get("received_date"))
+        if matches:
+            raise DuplicateMessageError(matches)
     product_ids = list(data.pop("product_ids", []) or [])
     if data.get("product_id") and data["product_id"] not in product_ids:
         product_ids.insert(0, data["product_id"])
@@ -6172,9 +6457,10 @@ def incoming_request_export_rows(
     db: Session,
     *,
     dosage_form_language: str = "ru",
+    requests: list[IncomingRequest] | None = None,
 ) -> list[list[Any]]:
     rows = []
-    for row in list_incoming_requests(db):
+    for row in list_incoming_requests(db) if requests is None else requests:
         linked_cases = [
             link.case.case_number
             for link in row.case_links
@@ -6560,6 +6846,44 @@ def case_matches_psur_scope(case: Case, plan: PSURPlan) -> bool:
     return False
 
 
+def psur_scope_match(
+    case: Case, plan: PSURPlan, scope: list[dict] | None, *, drugs=None
+) -> tuple[bool, str] | None:
+    if scope is None:
+        if case_matches_psur_scope(case, plan):
+            return True, "Совпадение по сведениям исходного плана."
+        return None
+    details = set()
+    names = psur_substance_names(plan)
+    for drug in case.case_products if drugs is None else drugs:
+        if drug.is_deleted:
+            continue
+        registration = normalize_text(drug.authorization_number)
+        country = normalize_text(drug.authorization_country_code)
+        matches = [item for item in scope if (
+            drug.product_id and drug.product_id == item["product_id"]
+            or registration and registration == normalize_text(item["registration"])
+            or drug.reported_product_name and normalize_text(drug.reported_product_name) == normalize_text(item["product_name"])
+        )]
+        if registration:
+            exact = [item for item in matches if registration == normalize_text(item["registration"])
+                     and (not country or not item["country"] or country == normalize_text(item["country"]))]
+            if len(exact) == 1 and (not drug.product_id or drug.product_id == exact[0]["product_id"]):
+                return True, f"Совпадение по РУ {exact[0]['registration']} и составу отчёта."
+        elif len(matches) == 1 and drug.product_id == matches[0]["product_id"]:
+            return True, f"Совпадение по связанному ЛП {matches[0]['product_name']}."
+        if matches:
+            details.add("несколько или противоречивые сведения о ЛП, РУ либо форме")
+        substance = normalize_text(drug.active_substance_text) or ""
+        if any(name in substance for name in names) or any(
+            item.substance_id == plan.active_substance_id for item in drug.drug_substances if not item.is_deleted
+        ):
+            details.add("совпадение по МНН без однозначного ЛП или РУ")
+    if details:
+        return False, "Требует проверки: " + " и ".join(sorted(details)) + "."
+    return None
+
+
 def case_is_valid_for_psur(case: Case) -> bool:
     if case.workflow_status in {"invalid", "non_safety", "cancelled"}:
         return False
@@ -6571,19 +6895,21 @@ def case_is_valid_for_psur(case: Case) -> bool:
     return True
 
 
-def find_psur_case_candidates(db: Session, plan: PSURPlan) -> list[Case]:
-    candidates = []
+def psur_candidate_matches(db: Session, plan: PSURPlan):
+    report = db.query(PSURReport).filter_by(plan_id=plan.id).first()
     for case in list_cases(db):
         case_date = case.latest_received_date or case.initial_received_date
-        if not case_date:
+        if (not case_date or not plan.reporting_period_start or not plan.reporting_period_end
+                or not plan.reporting_period_start <= case_date <= plan.reporting_period_end):
             continue
-        if case_date < plan.reporting_period_start or case_date > plan.reporting_period_end:
-            continue
-        if not case_is_valid_for_psur(case):
-            continue
-        if case_matches_psur_scope(case, plan):
-            candidates.append(case)
-    return candidates
+        if case_is_valid_for_psur(case):
+            match = psur_scope_match(case, plan, report.scope if report else None)
+            if match:
+                yield case, match
+
+
+def find_psur_case_candidates(db: Session, plan: PSURPlan) -> list[Case]:
+    return [case for case, _ in psur_candidate_matches(db, plan)]
 
 
 def find_and_link_psur_cases(db: Session, plan: PSURPlan) -> list[PSURCase]:
@@ -6595,17 +6921,17 @@ def find_and_link_psur_cases(db: Session, plan: PSURPlan) -> list[PSURCase]:
         .all()
     }
     created = []
-    for case in find_psur_case_candidates(db, plan):
+    for case, (included, basis) in psur_candidate_matches(db, plan):
         if case.id in existing_case_ids:
             continue
         row = PSURCase(
             psur_plan_id=plan.id,
             case_id=case.id,
-            case_included=True,
+            case_included=included,
             seriousness=case.seriousness,
             listedness=case.listedness,
             case_origin=case.partner.partner_name if case.partner else case.report_type,
-            assessment_comment="Auto-selected by PSUR scope and reporting period.",
+            assessment_comment=basis,
         )
         db.add(row)
         db.flush()
@@ -6641,6 +6967,7 @@ def update_psur_case(
     payload: schemas.PSURCaseUpdate,
     *,
     changed_by_user_id: str | None = None,
+    commit: bool = True,
 ) -> PSURCase:
     touch_psur_plan(db, psur_case.psur_plan_id)
     data = clean_form_data(model_data(payload))
@@ -6657,8 +6984,9 @@ def update_psur_case(
         case_id=psur_case.case_id,
         user_id=changed_by_user_id,
     )
-    db.commit()
-    db.refresh(psur_case)
+    if commit:
+        db.commit()
+        db.refresh(psur_case)
     return psur_case
 
 
@@ -6827,32 +7155,19 @@ def list_psur_audit_entries(db: Session, plan: PSURPlan) -> list[AuditTrail]:
 
 
 def psur_dashboard_stats(db: Session) -> dict[str, Any]:
+    from app.psur_workspace import filing_overdue, internal_overdue, report_query, report_stage
+
     today = date.today()
     upcoming_window = today + timedelta(days=30)
-    plans = list_psur_plans(db)
-    active_statuses = {"Data Collection", "Case Selection", "Drafting"}
-    review_statuses = {"Under Review", "QA Review"}
-    closed_statuses = {"Submitted", "Archived"}
-    overdue_plans = [
-        plan
-        for plan in plans
-        if plan.due_date_submission
-        and plan.due_date_submission < today
-        and plan.status not in closed_statuses
-    ]
-    upcoming_dlp = [
-        plan
-        for plan in plans
-        if today <= plan.data_lock_point <= upcoming_window
-        and plan.status not in closed_statuses
-    ]
-    upcoming_submission = [
-        plan
-        for plan in plans
-        if plan.due_date_submission
-        and today <= plan.due_date_submission <= upcoming_window
-        and plan.status not in closed_statuses
-    ]
+    reports = {report.plan_id: report for report in db.scalars(report_query())}
+    plans = [(plan, reports.get(plan.id)) for plan in list_psur_plans(db)
+             if plan.id not in reports or not reports[plan.id].duplicate_of]
+    active_reports = [report for report in reports.values() if not report.duplicate_of]
+    closed = {"submitted", "accepted", "rejected", "archived"}
+    open_plans = [plan for plan, report in plans if report_stage(plan, report) not in closed]
+    upcoming_dlp = [plan for plan in open_plans if plan.data_lock_point and today <= plan.data_lock_point <= upcoming_window]
+    upcoming_submission = [plan for plan in open_plans
+                           if plan.due_date_submission and today <= plan.due_date_submission <= upcoming_window]
     overdue_partner_requests = (
         db.query(PSURPartnerRequest)
         .filter(
@@ -6865,11 +7180,16 @@ def psur_dashboard_stats(db: Session) -> dict[str, Any]:
     )
     return {
         "total_planned_reports": len(plans),
-        "reports_in_progress": sum(1 for plan in plans if plan.status in active_statuses),
-        "reports_under_review": sum(1 for plan in plans if plan.status in review_statuses),
-        "approved_reports": sum(1 for plan in plans if plan.status == "Approved"),
-        "submitted_reports": sum(1 for plan in plans if plan.status == "Submitted"),
-        "overdue_reports": len(overdue_plans),
+        "reports_in_progress": sum(1 for plan, report in plans if report_stage(plan, report) == "drafting"),
+        "reports_under_review": sum(1 for plan, _ in plans if plan.status.casefold() in {"under review", "qa review"})
+                                + sum(1 for report in active_reports if report.latest and report.latest.package
+                                      and report.latest.package.manifest["purpose"] == "approval" and not report.latest.package.decision),
+        "approved_reports": sum(1 for plan, _ in plans if plan.status.casefold() == "approved")
+                            + sum(1 for report in active_reports if report.latest and report.latest.package
+                                  and report.latest.package.decision and report.latest.package.decision.result == "approved"),
+        "submitted_reports": sum(1 for plan, report in plans if report_stage(plan, report) == "submitted"),
+        "overdue_reports": sum(filing_overdue(plan, report, today) for plan, report in plans),
+        "overdue_internal": sum(internal_overdue(plan, report, today) for plan, report in plans),
         "upcoming_dlp": len(upcoming_dlp),
         "upcoming_submission_deadline": len(upcoming_submission),
         "overdue_partner_requests": overdue_partner_requests,
@@ -7022,6 +7342,7 @@ def export_psur_summary_rtf(plan: PSURPlan, *, dosage_form_language: str = "ru")
         f"Status: {rtf_escape(plan.status)}\\par",
         f"Active substance: {rtf_escape(plan.active_substance.substance_name if plan.active_substance else '')}\\par",
         f"Product: {rtf_escape(plan.product.product_name if plan.product else '')}\\par",
+        f"International registration date: {plan.international_registration_date or ''}\\par",
         f"Product dosage form: {rtf_escape(product_dosage_form_name(plan.product, dosage_form_language))}\\par",
         f"Reporting period: {plan.reporting_period_start} to {plan.reporting_period_end}\\par",
         f"Data lock point: {plan.data_lock_point}\\par",
@@ -7032,7 +7353,7 @@ def export_psur_summary_rtf(plan: PSURPlan, *, dosage_form_language: str = "ru")
         f"Approved sections: {len(approved_sections)} of {len(plan.sections)}\\par",
         r"\par\b Sections\b0\par",
     ]
-    for section in sorted(plan.sections, key=lambda item: item.section_code):
+    for section in plan.sections:
         lines.append(
             f"{rtf_escape(section.section_code)}. {rtf_escape(section.section_title)} "
             f"- {rtf_escape(section.section_status)}\\par"
@@ -7877,8 +8198,7 @@ def dashboard_stats(db: Session) -> schemas.DashboardStats:
         .filter(
             Contract.is_deleted.is_(False),
             Contract.contract_type == "pharmacovigilance_agreement",
-            Contract.contract_date <= today,
-            Contract.valid_until >= today,
+            Contract.covers_date(today),
         )
         .count()
     )

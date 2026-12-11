@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% set hide_page_guide = true %}
+{% block title %}{{ _('Document Register') }} - {{ _('PV System') }}{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">{{ _('Document Register') }}</h1>
+<div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-primary icon-button text-start text-wrap" href="/safety-reference">
+        <i data-lucide="files" class="flex-shrink-0" aria-hidden="true"></i><span>{{ _('SmPC, PIL, PI, CCDS/CCSI') }}</span>
+    </a>
+    <a class="btn btn-outline-primary icon-button" href="/registration-certificates">
+        <i data-lucide="file-badge" aria-hidden="true"></i><span>{{ _('Registration Certificates') }}</span>
+    </a>
+</div>
+{% endblock %}

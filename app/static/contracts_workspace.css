@@ -1,0 +1,247 @@
+.pv-contracts-page,
+.pv-contracts-page .app-layout {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.pv-contracts-page .app-main,
+.pv-contracts-page .app-content,
+.contracts-register,
+.contracts-results {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.pv-contracts-page .app-content,
+.contracts-register,
+.contracts-results,
+.contracts-scroll {
+    flex: 1;
+    min-height: 0;
+}
+
+.pv-contracts-page .app-content {
+    gap: 0.6rem;
+    padding-block: 0.6rem !important;
+}
+
+.contracts-header,
+.pv-contracts-page .app-topbar,
+.pv-contracts-page .app-content > .alert,
+.pv-contracts-page .pv-page-guide-summary,
+.contracts-search {
+    flex: none;
+}
+
+.pv-contracts-page .app-content > .alert,
+.pv-contracts-page .pv-page-guide-summary {
+    margin-bottom: 0;
+}
+
+.contracts-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.contracts-register,
+.contracts-results {
+    gap: 0.6rem;
+}
+
+.contracts-search,
+.contracts-results {
+    padding: 0.55rem 0.7rem;
+}
+
+.contracts-search .form-label {
+    font-size: 0.8125rem;
+    margin-bottom: 0.2rem;
+}
+
+.contracts-search .col {
+    min-width: 0;
+}
+
+.contracts-scroll {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+
+.contracts-scroll > .table {
+    min-width: 47rem;
+    font-size: 0.875rem;
+}
+
+.contracts-scroll > .table > :not(caption) > * > * {
+    padding: 0.45rem 0.5rem;
+}
+
+.contracts-scroll > .table > thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.contracts-results .contract-product-list .status-pill {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.contracts-results .contract-inline-panel {
+    contain: inline-size;
+    overflow-x: auto;
+}
+
+.contract-financial-terms {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.contracts-results .contract-tree {
+    align-content: start;
+    gap: 0.45rem;
+}
+
+.contracts-results .contract-tree-row {
+    gap: 0.5rem;
+    padding: 0.45rem 0.6rem;
+}
+
+.contracts-results .contract-tree-group,
+.contracts-results .contract-tree-children {
+    gap: 0.35rem;
+}
+
+#contract-import .row > * {
+    width: 100%;
+}
+
+.contract-wizard [hidden] {
+    display: none !important;
+}
+
+.contract-wizard-header,
+.contract-wizard {
+    max-width: 62rem;
+    margin-inline: auto;
+}
+
+.contract-wizard-header {
+    display: grid;
+    gap: 0.4rem;
+    margin-bottom: 0.85rem;
+}
+
+.contract-wizard.surface {
+    padding: 0;
+}
+
+.contract-wizard-body {
+    padding: clamp(0.8rem, 3vw, 1.4rem);
+}
+
+.contract-wizard-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    border-top: 1px solid var(--bs-border-color);
+    padding: 0.75rem clamp(0.8rem, 3vw, 1.4rem);
+}
+
+.contract-wizard-steps {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.4rem;
+    padding: 0.55rem clamp(0.8rem, 3vw, 1.4rem);
+    border-bottom: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius) var(--bs-border-radius) 0 0;
+    background: var(--bs-tertiary-bg);
+}
+
+.contract-wizard-steps button {
+    border: 0;
+    border-radius: var(--bs-border-radius-sm);
+    background: transparent;
+    color: var(--bs-secondary-color);
+    font-size: 0.875rem;
+    padding: 0.25rem 0.6rem;
+}
+
+.contract-wizard-steps button:not(:disabled):hover,
+.contract-wizard-steps button[aria-current="step"] {
+    background: var(--bs-primary-bg-subtle);
+    color: var(--bs-primary-text-emphasis);
+}
+
+.contract-wizard-steps button[aria-current="step"] {
+    font-weight: 600;
+}
+
+.contract-content-options {
+    display: grid;
+    gap: 0.45rem;
+}
+
+.contract-content-option,
+.contract-product-option {
+    display: flex;
+    align-items: baseline;
+    gap: 0.65rem;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.contract-content-option {
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+}
+
+.contract-content-option:has(:checked) {
+    border-color: var(--bs-primary);
+    background: var(--bs-primary-bg-subtle);
+}
+
+.contract-content-option .form-check-input,
+.contract-product-option .form-check-input {
+    flex: none;
+    align-self: flex-start;
+}
+
+.contract-product-picker {
+    max-height: 16rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.contract-product-option {
+    padding: 0.3rem 0.45rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.contract-wizard-files > li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding-block: 0.4rem;
+}
+
+.contract-wizard-files > li + li {
+    border-top: 1px solid var(--bs-border-color);
+}
+
+@media (max-width: 575.98px) {
+    .pv-contracts-page .app-content {
+        padding-inline: 0.65rem;
+    }
+}

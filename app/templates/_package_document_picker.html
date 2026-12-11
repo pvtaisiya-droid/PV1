@@ -24,7 +24,7 @@
         </span>
     </label>
     {% else %}<p class="small text-secondary">{{ _('No additional documents in this archive.') }}</p>{% endfor %}
-    <p class="small text-secondary mb-1">{{ _('Selected documents will be attached to this case.') }}</p>
+    <p class="small text-secondary mb-1" data-help-hint>{{ _('Selected documents will be attached to this case.') }}</p>
     <p class="small text-secondary mb-0">{{ _('Unchecked documents remain in the source package.') }}</p>
 </fieldset>
 {%- endmacro %}

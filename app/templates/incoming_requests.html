@@ -1,14 +1,16 @@
 {% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
 {% block title %}{{ _('Incoming Requests') }} - {{ _('PV System') }}{% endblock %}
 
 {% block content %}
+{% include "_medicine_picker_catalog.html" %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
         <h1 class="h3 mb-1">{{ _('Incoming Requests') }}</h1>
         <div class="text-secondary small">{{ incoming_requests|length }} {{ _('records') }}</div>
     </div>
     {% if has_permission('export') %}
-    <a class="btn btn-outline-primary btn-sm icon-button" href="/incoming-requests/export.xlsx"><i data-lucide="download"></i><span>{{ _('All message journal') }}</span></a>
+    <a class="btn btn-outline-primary btn-sm icon-button" href="/message-journal/export.xlsx"><i data-lucide="download"></i><span>{{ _('All message journal') }}</span></a>
     {% endif %}
 </div>
 
@@ -71,22 +73,16 @@
                     </select>
                 </div>
                 <div class="col-md-6">
-                    <label class="form-label">{{ _('Partner') }}</label>
-                    <select class="form-select" name="partner_id">
-                        <option value="">{{ _('None') }}</option>
-                        {% for partner in partners %}
-                        <option value="{{ partner.id }}">{{ partner.partner_name }}</option>
-                        {% endfor %}
-                    </select>
+                    {{ partner_picker(partners, 'incoming-new-partner', 'partner_id', _('Partner'), _('None')) }}
                 </div>
                 <div class="col-md-6">
                     <label class="form-label">{{ _('Products') }}</label>
-                    <select class="form-select" name="product_ids" multiple size="4">
+                    <select class="form-select" name="product_ids" multiple size="4" data-medicine-picker>
                         {% for product in products %}
                         <option value="{{ product.id }}">{{ product.product_name }}</option>
                         {% endfor %}
                     </select>
-                    <div class="form-text">{{ _('Select one or more products.') }}</div>
+                    <div class="form-text" data-help-hint>{{ _('Select one or more products.') }}</div>
                 </div>
                 <div class="col-md-6">
                     <label class="form-label">{{ _('Possible ICSR') }}</label>
@@ -143,22 +139,16 @@
                     <input class="form-control" name="request_type" value="{{ draft.request_type }}">
                 </div>
                 <div class="col-md-4">
-                    <label class="form-label">{{ _('Partner') }}</label>
-                    <select class="form-select" name="partner_id">
-                        <option value="">{{ _('None') }}</option>
-                        {% for partner in partners %}
-                        <option value="{{ partner.id }}" {% if draft.partner_id == partner.id %}selected{% endif %}>{{ partner.partner_name }}</option>
-                        {% endfor %}
-                    </select>
+                    {{ partner_picker(partners, 'incoming-draft-partner', 'partner_id', _('Partner'), _('None'), draft.partner_id) }}
                 </div>
                 <div class="col-md-4">
                     <label class="form-label">{{ _('Products') }}</label>
-                    <select class="form-select" name="product_ids" multiple size="4">
+                    <select class="form-select" name="product_ids" multiple size="4" data-medicine-picker>
                         {% for product in products %}
                         <option value="{{ product.id }}" {% if product.id in draft.product_ids %}selected{% endif %}>{{ product.product_name }}</option>
                         {% endfor %}
                     </select>
-                    <div class="form-text">{{ _('Select one or more products.') }}</div>
+                    <div class="form-text" data-help-hint>{{ _('Select one or more products.') }}</div>
                 </div>
                 <div class="col-md-4">
                     <label class="form-label">{{ _('Active substance') }}</label>
@@ -282,7 +272,7 @@
             {% for item in incoming_requests %}
             {% set active_links = item.case_links|selectattr('is_deleted', 'equalto', false)|list %}
             {% set can_create_case = (item.triage_status == 'completed' and item.validity_status == 'valid_icsr' and item.triage_result == 'create_case' and active_links|selectattr('link_type', 'in', ['initial', 'created_from_message'])|list|length == 0) %}
-            <tr>
+            <tr id="incoming-message-{{ item.id }}">
                 <td class="fw-medium">{{ item.message_number or item.id[:8] }}{% if item.legacy_message_number %}<div class="small text-secondary">Другие номера: {{ item.legacy_message_number }} (исторический)</div>{% endif %}</td>
                 <td>{{ item.received_date or item.created_at.date() }}{% if item.received_date_basis == "pv1_registration" %}<div class="small text-secondary">Регистрация в PV1</div>{% endif %}</td>
                 <td>{{ item.source_type or item.channel or item.request_type or "" }}</td>
@@ -339,7 +329,7 @@
                                 <input type="hidden" name="expected_version" value="{{ item.version }}">
                                 <div class="col-12">
                                     <label class="form-label">{{ _('Products') }}</label>
-                                    <select class="form-select form-select-sm" name="product_ids" multiple size="4">
+                                    <select class="form-select form-select-sm" name="product_ids" multiple size="4" data-medicine-picker>
                                         {% for product in products %}
                                         <option value="{{ product.id }}" {% if product.id in item.product_ids %}selected{% endif %}>{{ product.product_name }}</option>
                                         {% endfor %}

@@ -56,16 +56,15 @@ def request(client, ids, action):
               'request': f"/partner-requests/{ids['request']}", 'section': f"/sections/{ids['section']}",
               'generate': f"/sections/{ids['section']}/generate", 'document': '/documents', 'task': '/tasks'}[action]
     url = f"/psur/{ids['plan']}" + suffix
-    page = '/psur' if action == 'delete' else f"/psur/{ids['plan']}"
-    response = client.get(page)
+    response = client.get(f"/psur/{ids['plan']}")
     assert response.status_code == 200, response.text
     fields = Forms(response.text).forms[url]
-    data = {k: v for k, v in fields.items() if k in ('expected_version', 'expected_row_version', 'csrf_token', 'expected_inputs')}
+    data = {k: v for k, v in fields.items() if k in ('expected_version', 'expected_row_version', 'csrf', 'expected_inputs')}
     data.update({
         'edit': dict(reporting_period_start='2026-01-01', reporting_period_end='2026-06-30',
                      data_lock_point='2026-06-30', frequency='annual'),
         'status': dict(status_value='Approved', change_reason='Synthetic review'),
-        'delete': dict(delete_reason='Synthetic removal'),
+        'delete': dict(delete_reason='Создан по ошибке'),
         'product': dict(product_id=ids['product'], country='RU', included_in_report='true'),
         'find': {},
         'case': dict(case_included='true', assessment_comment='Updated assessment'),

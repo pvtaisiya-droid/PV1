@@ -1,0 +1,51 @@
+{% from "_case_icsr_form_list.html" import icsr_form_list with context %}
+<section class="surface icsr-card" aria-labelledby="icsr-available-forms">
+    <div class="icsr-card-heading">
+        <h2 id="icsr-available-forms">Доступные формы</h2>
+        {% if case.partner %}<span class="icsr-draft-status status-pill">{{ case.partner.partner_name }}</span>{% endif %}
+    </div>
+    <div class="icsr-card-body icsr-template-grid">
+        {% for template in icsr_templates %}
+        <article class="icsr-template-card">
+            <h3>{{ template.title }}</h3>
+            <p>{{ template.code if template.partner_code else 'Форма для первичного или повторного сообщения' }}</p>
+            {% if can_edit_icsr %}
+            <button type="button" class="btn btn-sm {{ 'icsr-button' if template.partner_code else 'btn-primary' }}" data-icsr-dialog="icsr-new-{{ template.code }}">{{ 'Создать форму Лаллеманд' if template.partner_code else 'Создать CIOMS' }}</button>
+            {% endif %}
+        </article>
+        {% if can_edit_icsr %}
+        <dialog class="icsr-dialog" id="icsr-new-{{ template.code }}" aria-labelledby="icsr-new-label-{{ template.code }}">
+            <div class="icsr-dialog-heading">
+                <h2 id="icsr-new-label-{{ template.code }}">{{ template.title }}{% if template.partner_code %} · {{ template.code }}{% endif %}</h2>
+                <form method="dialog"><button class="btn icsr-button btn-sm" aria-label="Закрыть">×</button></form>
+            </div>
+            <form class="icsr-dialog-content" method="post" action="/cases/{{ case.id }}/forms">
+                <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+                <input type="hidden" name="expected_version" value="{{ case.version }}">
+                <input type="hidden" name="template_code" value="{{ template.code }}">
+                <label class="form-label d-block">Для какого сообщения
+                    <select class="form-select mt-1" name="followup_id">
+                        <option value="">Первичное{% if case.initial_received_date %} от {{ case.initial_received_date.strftime('%d.%m.%Y') }}{% endif %}</option>
+                        {% for row in icsr_followups %}
+                        <option value="{{ row.id }}">{{ icsr_message_labels[row.id] }}{% if row.received_date %} от {{ row.received_date.strftime('%d.%m.%Y') }}{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <p class="icsr-caption">В черновик подставятся текущие сведения случая.</p>
+                <button class="btn btn-primary btn-sm" type="submit">Перейти к заполнению</button>
+            </form>
+        </dialog>
+        {% endif %}
+        {% endfor %}
+        {% if icsr_templates|length == 1 %}
+        <article class="icsr-template-card">
+            <h3>Форма партнёра</h3>
+            <p>{{ 'Для этого партнёра шаблон не настроен.' if case.partner else 'Выберите партнёра случая.' }}</p>
+        </article>
+        {% endif %}
+    </div>
+</section>
+<section class="surface icsr-card">
+    <div class="icsr-card-heading"><h2>Формы по случаю</h2></div>
+    {{ icsr_form_list(icsr_drafts) }}
+</section>

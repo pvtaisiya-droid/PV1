@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from "_contract_validity.html" import contract_validity with context %}
+{% from "_dra_select.html" import dra_archive_toggle with context %}
 {% block title %}Импорт договоров - {{ _('PV System') }}{% endblock %}
 
 {% macro status_badge(status) -%}
@@ -62,6 +64,7 @@
 {%- endmacro %}
 
 {% block content %}
+{% if preview %}<script defer src="{{ url_for('static', path='contract_validity.js') }}"></script>{% endif %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
         <h1 class="h3 mb-1">Импорт договоров</h1>
@@ -72,24 +75,7 @@
 
 <section class="surface mb-4">
     <h2 class="h6 section-title">Загрузка файла</h2>
-    <form method="post" action="/contract-imports/preview" enctype="multipart/form-data" class="row g-3 align-items-end">
-        <div class="col-lg-7">
-            <label class="form-label" for="import_file">Импортный JSON</label>
-            <input class="form-control" id="import_file" name="import_file" type="file" accept="application/json,.json" required>
-            {% if uploaded_filename %}
-            <div class="form-text">Загружен: {{ uploaded_filename }}</div>
-            {% endif %}
-        </div>
-        <div class="col-lg-5">
-            <div class="d-flex flex-wrap gap-2">
-                <button class="btn btn-primary icon-button" type="submit"><i data-lucide="upload"></i><span>Загрузить и проверить</span></button>
-                <a class="btn btn-success icon-button" href="/contract-imports/gpt-package"><i data-lucide="archive"></i><span>Скачать пакет для GPT</span></a>
-                <button class="btn btn-outline-secondary icon-button" type="button" id="copyGptPrompt"><i data-lucide="clipboard-copy"></i><span>Скопировать промпт для GPT</span></button>
-            </div>
-            <div class="form-text" id="copyPromptStatus" aria-live="polite">Архив загрузите в GPT вместе с договором.</div>
-        </div>
-    </form>
-    <textarea class="visually-hidden" id="gptPromptText">{{ prompt_text }}</textarea>
+    {% include "_contract_import_upload.html" %}
 </section>
 
 {% if accounting_result %}
@@ -214,15 +200,23 @@
 <input type="hidden" name="expected_snapshot" value="{{ expected_snapshot }}">
         <input type="hidden" name="payload_json" value="{{ payload_json|e }}">
         <div class="row g-3 mb-4">
-            <div class="col-lg-4">
+            <div class="col-lg-4" data-dra-picker>
+                {% set candidates = preview.partner.candidates %}
+                {% set current_candidates = candidates|rejectattr('partner_type', 'equalto', 'archive')|list %}
                 <label class="form-label" for="partner_id">Партнер в PV1 {{ change_badge('duplicate' if preview.partner.candidates else 'new') }}</label>
-                <select class="form-select {% if preview.partner.candidates %}bg-secondary-subtle{% else %}bg-success-subtle border-success{% endif %}" id="partner_id" name="partner_id">
-                    {% if not preview.partner.candidates %}<option value="">Создать нового партнера</option>{% endif %}
-                    {% for candidate in preview.partner.candidates %}
-                    <option value="{{ candidate.id }}" {% if preview.partner.candidates|length == 1 %}selected{% endif %}>Использовать: {{ candidate.label }}</option>
+                <select class="form-select {% if candidates %}bg-secondary-subtle{% else %}bg-success-subtle border-success{% endif %}" id="partner_id" name="partner_id" data-dra-select required>
+                    <option value="" disabled{% if candidates and not current_candidates %} selected{% endif %}>Выберите партнёра или создайте нового</option>
+                    {% for candidate in current_candidates %}
+                    <option value="{{ candidate.id }}" data-existing-partner{% if loop.first %} selected{% endif %}>Использовать: {{ candidate.label }}</option>
                     {% endfor %}
-                    {% if preview.partner.candidates %}<option value="">Создать нового партнера</option>{% endif %}
+                    <option value="__new__"{% if not candidates %} selected{% endif %}>Создать нового партнера</option>
                 </select>
+                <template data-dra-options>
+                    {% for candidate in candidates if candidate.partner_type == 'archive' %}
+                    <option value="{{ candidate.id }}" data-existing-partner data-dra-archived>Использовать: {{ candidate.label }} · {{ _('archive') }}</option>
+                    {% endfor %}
+                </template>
+                {{ dra_archive_toggle('partner_id') }}
             </div>
             {% if preview.partner.candidates %}
             <div class="col-12" id="existingPartnerConfirmation">
@@ -256,8 +250,8 @@
                 <input class="form-control {% if preview.contract.candidates %}bg-secondary-subtle{% else %}bg-success-subtle border-success{% endif %}" id="contract_date" name="contract_date" type="date" value="{{ preview.contract.input.contract_date or '' }}" required>
             </div>
             <div class="col-md-4">
-                <label class="form-label" for="valid_until">Действует до</label>
-                <input class="form-control {% if preview.contract.candidates %}bg-secondary-subtle{% else %}bg-success-subtle border-success{% endif %}" id="valid_until" name="valid_until" type="date" value="{{ preview.contract.input.valid_until or '' }}" required>
+                {% set expiry_class = 'form-control bg-secondary-subtle' if preview.contract.candidates else 'form-control bg-success-subtle border-success' %}
+                {{ contract_validity('valid_until', preview.contract.input.valid_until, preview.contract.input.is_indefinite, input_class=expiry_class) }}
             </div>
         </div>
 
@@ -312,7 +306,7 @@
             </div>
             <div class="col-xl-3 col-md-6">
                 <h3 class="h6">Контакты партнера</h3>
-                <div class="form-text mb-2">Контакты ООО «АРС» исключаются автоматически. Для сохранения контакта партнёра нужен e-mail.</div>
+                <div class="form-text mb-2" data-help-hint>Контакты ООО «АРС» исключаются автоматически. Для сохранения контакта партнёра нужен e-mail.</div>
                 {% for contact in preview.contacts %}
                 <div class="border rounded p-2 mb-2 {% if contact.candidates %}bg-secondary-subtle border-secondary{% else %}bg-success-subtle border-success{% endif %}">
                     <div class="form-check mb-2">
@@ -368,7 +362,7 @@
             </div>
             <div class="col-xl-3 col-md-6">
                 <h3 class="h6">Тарифы</h3>
-                <div class="form-text mb-2">Если месячный и квартальный варианты относятся к одной услуге, PV1 сохранит первый выбранный вариант.</div>
+                <div class="form-text mb-2" data-help-hint>Если месячный и квартальный варианты относятся к одной услуге, PV1 сохранит первый выбранный вариант.</div>
                 {% for service in preview.services %}
                 <div class="border rounded p-2 mb-2 {% if service.tariff_status == 'duplicate' %}bg-secondary-subtle border-secondary{% elif service.tariff_status == 'new' %}bg-success-subtle border-success{% endif %}">
                     <div class="form-check mb-2">
@@ -419,7 +413,7 @@
                     <td>
                         <div>{{ preview.contract.input.contract_number or '-' }} от {{ preview.contract.input.contract_date or '-' }}</div>
                         <div class="small text-secondary">{{ preview.contract.input.contract_type or '-' }}</div>
-                        <div class="small text-secondary">Действует до: {{ preview.contract.input.valid_until or '-' }}</div>
+                        <div class="small text-secondary">Действует до: {{ _('No end date') if preview.contract.input.is_indefinite else (preview.contract.input.valid_until or '-') }}</div>
                     </td>
                     <td>{{ status_badge(preview.contract.status) }}</td>
                     <td>{{ candidate_list(preview.contract.candidates) }}</td>
@@ -534,29 +528,6 @@
 
 <script>
     (function () {
-        const button = document.getElementById("copyGptPrompt");
-        const prompt = document.getElementById("gptPromptText");
-        const status = document.getElementById("copyPromptStatus");
-        if (!button || !prompt) {
-            return;
-        }
-
-        button.addEventListener("click", async function () {
-            try {
-                await navigator.clipboard.writeText(prompt.value);
-                status.textContent = "Промпт скопирован.";
-            } catch (_error) {
-                prompt.classList.remove("visually-hidden");
-                prompt.focus();
-                prompt.select();
-                document.execCommand("copy");
-                prompt.classList.add("visually-hidden");
-                status.textContent = "Промпт скопирован.";
-            }
-        });
-    })();
-
-    (function () {
         const partnerSelect = document.getElementById("partner_id");
         const confirmation = document.getElementById("existingPartnerConfirmation");
         const checkbox = document.getElementById("confirm_existing_partner");
@@ -566,7 +537,7 @@
         }
 
         function syncExistingPartnerConfirmation() {
-            const usesExistingPartner = Boolean(partnerSelect.value);
+            const usesExistingPartner = partnerSelect.selectedOptions[0]?.hasAttribute("data-existing-partner");
             confirmation.classList.toggle("d-none", !usesExistingPartner);
             checkbox.required = usesExistingPartner;
             if (!usesExistingPartner) {

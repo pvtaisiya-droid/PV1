@@ -1,0 +1,79 @@
+<div class="rmp-columns">
+    <section class="rmp-panel">
+        <h2>{{ _('Файлы комплекта') }} · {{ _('Редакция файлов') }} {{ version.revision }}</h2>
+        <ul class="rmp-rows">
+        {% for key, label in rmp.PACK_FILES.items() %}
+            <li><strong>{{ _(label) }}</strong><div>{{ file_link(card, version.files.get(key)) }}</div></li>
+        {% endfor %}
+        </ul>
+        {% if draft and can_edit and can_upload %}
+        <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/files" enctype="multipart/form-data">
+            {{ hidden(request, card, version) }}
+            {{ field('ПУР', 'pur', type='file') }}
+            {{ field('Резюме ПУР', 'summary', type='file') }}
+            {{ button('Загрузить файлы') }}
+        </form>
+        {% endif %}
+    </section>
+    <section class="rmp-panel">
+        <h2>{{ _('Ручная сверка и согласование') }}</h2>
+        {% if draft and can_edit %}
+        <form class="rmp-stack" method="post" action="/rmp/{{ card.id }}/review">
+            {{ hidden(request, card, version) }}
+            {% for check in rmp.CHECKS %}
+            <label class="rmp-checkbox"><input type="checkbox" class="form-check-input" name="checks" value="{{ loop.index0 }}"
+                {% if failed_action == 'review' and loop.index0|string in submitted.getlist('checks') %}checked{% endif %} required> <span>{{ _(check) }}</span></label>
+            {% endfor %}
+            {{ select('Согласующий', 'reviewer', reviewers, submitted.get('reviewer') if failed_action == 'review' else '', 'Выберите согласующего') }}
+            {{ button('Передать на согласование') }}
+        </form>
+        {% elif pack %}
+        <dl class="rmp-facts">
+            <dt>{{ _('Согласующий') }}</dt><dd>{{ pack.reviewer.name }}</dd>
+            <dt>{{ _('Передан на согласование') }}</dt><dd>{{ rmp_date(pack.submitted) }}</dd>
+            {% if pack.approval %}
+            <dt>{{ _('Согласован') }}</dt><dd>{{ rmp_date(pack.approval.at) }}</dd>
+            {% if pack.approval.note %}<dt>{{ _('Комментарий') }}</dt><dd>{{ pack.approval.note }}</dd>{% endif %}
+            {% endif %}
+        </dl>
+        <ul class="rmp-rows">
+        {% for check in pack.checks %}<li>{{ _(check) }}</li>{% endfor %}
+        </ul>
+        {% if version.phase == 'review' and can_approve and actor == pack.reviewer.id %}
+        <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/approve">
+            {{ hidden(request, card, version) }}
+            {{ area('Комментарий', 'note', submitted.get('note') if failed_action == 'approve' else '') }}
+            {{ button('Согласовать комплект') }}
+        </form>
+        {% endif %}
+        {% if not version.filings and can_edit and (version.phase == 'ready' or (can_approve and actor == pack.reviewer.id)) %}
+        <details {% if failed_action == 'revise' %}open{% endif %}>
+            <summary>{{ _('Вернуть в подготовку') }}</summary>
+            <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/revise">
+                {{ hidden(request, card, version) }}
+                {{ area('Основание возврата', 'note', submitted.get('note') if failed_action == 'revise' else '', true) }}
+                {{ button('Вернуть комплект') }}
+            </form>
+        </details>
+        {% endif %}
+        {% else %}
+        <p>{{ _('Рабочая редакция') }}</p>
+        {% endif %}
+    </section>
+</div>
+{% if version.packs %}
+<section class="rmp-panel">
+    <h2>{{ _('Архив комплектов версии') }}</h2>
+    <ul class="rmp-rows">
+    {% for item in version.packs|reverse %}
+        <li id="pack-{{ item.id }}">
+            <strong>{{ _('Редакция файлов') }} {{ item.revision }}</strong>
+            <small>{{ rmp_date(item.submitted) }} · {{ item.reviewer.name }}</small>
+            <div class="rmp-line">{% for key in rmp.PACK_FILES %}{{ file_link(card, item.files[key]) }}{% endfor %}</div>
+            {% if item.approval %}<small>{{ _('Согласован') }} {{ rmp_date(item.approval.at) }}</small>{% endif %}
+            {% if item.return %}<p class="rmp-note">{{ _('Возвращён в подготовку') }} {{ rmp_date(item.return.at) }} · {{ item.return.note }}</p>{% endif %}
+        </li>
+    {% endfor %}
+    </ul>
+</section>
+{% endif %}

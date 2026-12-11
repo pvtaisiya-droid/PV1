@@ -1,5 +1,7 @@
 from app.concurrency import snapshot_token, protect_snapshot, PSUR_INPUTS
 from datetime import date
+from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, Response
@@ -10,7 +12,13 @@ from app import crud, schemas
 from app.auth import require_any_permission, require_permission
 from app.concurrency import require_version
 from app.database import get_db
-from app.models import PSURPartnerRequest
+from app.models import PSURPartnerRequest, PSURReport
+from app.psur_reactions import export_postmarketing_reactions
+from app.psur_workspace import (
+    DELETE_REASONS, STATUSES, canonical_status, export_case_decisions_csv, filing_overdue, internal_overdue, preparation_locked,
+    preparation_url, report_query, report_stage, status_label,
+)
+from app.security import require_csrf
 from app.statuses import status_codes
 from app.templating import templates
 from app.ui_helpers import active_filters, contains_search, in_date_range, redirect_with_message
@@ -65,7 +73,7 @@ def psur_reference_context(db: Session) -> dict:
     }
 
 
-@router.get("/psur", response_class=HTMLResponse)
+@router.get("/psur/legacy", response_class=HTMLResponse)
 def psur_page(
     request: Request,
     search: str | None = None,
@@ -78,10 +86,14 @@ def psur_page(
     due_from: date | None = None,
     due_to: date | None = None,
     overdue_only: bool = False,
+    overdue_internal: bool = False,
     db: Session = Depends(get_db),
 ):
     today = date.today()
-    all_plans = crud.list_psur_plans(db)
+    reports = {report.plan_id: report for report in db.scalars(report_query())}
+    all_plans = [plan for plan in crud.list_psur_plans(db)
+                 if plan.id not in reports or not reports[plan.id].duplicate_of]
+    stages = {plan.id: report_stage(plan, reports.get(plan.id)) for plan in all_plans}
     plans = [
         plan
         for plan in all_plans
@@ -96,19 +108,14 @@ def psur_page(
         )
         and (not active_substance_id or plan.active_substance_id == active_substance_id)
         and (not product_id or plan.product_id == product_id)
-        and (not status_filter or plan.status == status_filter)
+        and (not status_filter or (plan.status.casefold() == status_filter.casefold()
+             if status_filter.casefold() not in STATUSES else stages[plan.id] == canonical_status(status_filter)))
         and (not responsible_user_id or plan.responsible_user_id == responsible_user_id)
         and in_date_range(plan.reporting_period_start, period_from, None)
         and in_date_range(plan.reporting_period_end, None, period_to)
         and in_date_range(plan.due_date_submission, due_from, due_to)
-        and (
-            not overdue_only
-            or (
-                plan.due_date_submission
-                and plan.due_date_submission < today
-                and plan.status not in {"Submitted", "Archived"}
-            )
-        )
+        and (not overdue_only or filing_overdue(plan, reports.get(plan.id), today))
+        and (not overdue_internal or internal_overdue(plan, reports.get(plan.id), today))
     ]
     filters = {
         "search": search or "",
@@ -121,6 +128,7 @@ def psur_page(
         "due_from": due_from or "",
         "due_to": due_to or "",
         "overdue_only": overdue_only,
+        "overdue_internal": overdue_internal,
         "active": active_filters(
             search=search,
             active_substance_id=active_substance_id,
@@ -132,6 +140,7 @@ def psur_page(
             due_from=due_from,
             due_to=due_to,
             overdue_only=overdue_only,
+            overdue_internal=overdue_internal,
         ),
     }
     return templates.TemplateResponse(
@@ -145,6 +154,10 @@ def psur_page(
             "filters": filters,
             "total_count": len(all_plans),
             "stats": crud.psur_dashboard_stats(db),
+            "workspace_reports": reports,
+            "report_stages": stages,
+            "public_status_options": STATUSES,
+            "stage_label": status_label,
             "today": today,
             "message": request.query_params.get("message"),
             "error": request.query_params.get("error"),
@@ -198,6 +211,28 @@ def create_psur_plan_form(
     return redirect_with_message(f"/psur/{plan.id}", message="PSUR plan saved.")
 
 
+
+def workspace_report(db: Session, plan_id: str):
+    return db.query(PSURReport).filter_by(plan_id=plan_id).first()
+
+
+def preparation_target(db, plan_id, section, from_preparation):
+    legacy_section = "partner-requests" if section == "requests" else section
+    if not from_preparation:
+        return f"/psur/{plan_id}#{legacy_section}"
+    report = workspace_report(db, plan_id)
+    if not report or preparation_locked(report):
+        raise HTTPException(409, "Подготовка отчёта доступна для просмотра.")
+    return preparation_url(report, section)
+
+
+def managed_report(db: Session, plan_id: str):
+    report = workspace_report(db, plan_id)
+    if report and (report.scope is not None or report.latest or report.historical_facts or report.filing_records):
+        return report
+    return None
+
+
 @router.get("/psur/{psur_plan_id}", response_class=HTMLResponse)
 def psur_detail(
     psur_plan_id: str,
@@ -207,6 +242,12 @@ def psur_detail(
     plan = crud.get_psur_plan(db, psur_plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="PSUR plan not found")
+    from app.routers.psur_workspace import FORMAT, working_materials
+    from app.psur_workspace import report_holder, substance_name
+
+    report = workspace_report(db, plan.id)
+    context = psur_reference_context(db)
+    uses_card = report and (managed_report(db, plan.id) or request.query_params.get("tab") == "preparation")
     return templates.TemplateResponse(
         request,
         "psur_detail.html",
@@ -215,12 +256,21 @@ def psur_detail(
             "input_snapshot": snapshot_token(db, PSUR_INPUTS),
             "active_page": "psur",
             "plan": plan,
+            "delete_reasons": DELETE_REASONS,
+            "workspace_report": report,
+            "uses_card": bool(uses_card),
+            "report": report,
+            "holder": report_holder(report, {product.id: product for product in context["products"]}) if uses_card else None,
+            "inn": substance_name(plan.active_substance),
+            "materials": working_materials(report) if uses_card else [],
+            "hide_page_guide": bool(uses_card),
             "tasks": crud.list_psur_tasks(db, plan.id),
-            "audit_entries": crud.list_psur_audit_entries(db, plan),
+            "audit_entries": crud.list_psur_audit_entries(db, plan) if not uses_card else [],
             "message": request.query_params.get("message"),
             "error": request.query_params.get("error"),
             "validation": request.query_params.get("validation"),
-            **psur_reference_context(db),
+            **FORMAT,
+            **context,
         },
     )
 
@@ -246,6 +296,8 @@ def update_psur_plan_form(
     if not plan:
         return redirect_with_message("/psur", error="PSUR plan not found.")
     require_version(plan, expected_version)
+    if report := managed_report(db, plan.id):
+        return redirect_with_message(f"/psur/reports/{report.number}", validation="Измените запись в карточке ПООБ.")
     crud.update_psur_plan(
         db,
         plan,
@@ -282,6 +334,8 @@ def update_psur_status_form(
     if not plan:
         return redirect_with_message("/psur", error="PSUR plan not found.")
     require_version(plan, expected_version)
+    if report := managed_report(db, plan.id):
+        return redirect_with_message(f"/psur/reports/{report.number}", validation="Измените запись в карточке ПООБ.")
     crud.update_psur_status(
         db,
         plan,
@@ -291,25 +345,38 @@ def update_psur_status_form(
     return redirect_with_message(f"/psur/{psur_plan_id}", message="PSUR status updated.")
 
 
-@router.post("/psur/{psur_plan_id}/delete", dependencies=[Depends(require_permission("soft_delete"))])
+@router.post(
+    "/psur/{psur_plan_id}/delete",
+    dependencies=[Depends(require_permission("soft_delete")), Depends(require_csrf)],
+)
 def delete_psur_plan_form(
     psur_plan_id: str,
     request: Request,
     expected_version: int = Form(..., gt=0),
-    delete_reason: str | None = Form(None),
+    delete_reason: str = Form("", max_length=64),
+    delete_explanation: str = Form("", max_length=1000),
     db: Session = Depends(get_db),
 ):
     plan = crud.get_psur_plan(db, psur_plan_id)
     if not plan:
         return redirect_with_message("/psur", error="PSUR plan not found.")
     require_version(plan, expected_version)
+    explanation = delete_explanation.strip()
+    if delete_reason not in DELETE_REASONS or (delete_reason == "Другое" and not explanation):
+        report = workspace_report(db, plan.id)
+        target = f"/psur/reports/{report.number}" if report and not report.duplicate_of else f"/psur/{plan.id}"
+        return redirect_with_message(
+            f"{target}?delete=1#psur-delete",
+            validation="Выберите причину удаления. Для «Другое» укажите пояснение.",
+        )
+    reason = " · ".join(part for part in (delete_reason, explanation) if part)
     crud.delete_psur_plan(
         db,
         plan,
         deleted_by_user_id=current_user_id(request),
-        delete_reason=delete_reason,
+        delete_reason=reason,
     )
-    return redirect_with_message("/psur", message="PSUR plan archived.")
+    return redirect_with_message("/psur", message="ПООБ удалён.")
 
 
 @router.post(
@@ -332,6 +399,8 @@ def add_psur_product_form(
     if not crud.get_product(db, product_id):
         return redirect_with_message(f"/psur/{psur_plan_id}#products", validation="Product not found.")
     require_version(plan, expected_version)
+    if report := managed_report(db, plan.id):
+        return redirect_with_message(f"/psur/reports/{report.number}", validation="Измените запись в карточке ПООБ.")
     try:
         crud.add_psur_product(
             db,
@@ -355,6 +424,7 @@ def find_psur_cases_form(
     psur_plan_id: str,
     expected_version: int = Form(..., gt=0),
     expected_inputs: str = Form(..., min_length=64, max_length=64),
+    from_preparation: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     plan = crud.get_psur_plan(db, psur_plan_id)
@@ -362,9 +432,10 @@ def find_psur_cases_form(
         return redirect_with_message("/psur", error="PSUR plan not found.")
     require_version(plan, expected_version)
     protect_snapshot(db, PSUR_INPUTS, expected_inputs)
+    target = preparation_target(db, psur_plan_id, "cases", from_preparation)
     created = crud.find_and_link_psur_cases(db, plan)
     return redirect_with_message(
-        f"/psur/{psur_plan_id}#cases",
+        target,
         message=f"{len(created)} ICSR cases linked.",
     )
 
@@ -466,6 +537,7 @@ def update_partner_request_form(
     status_value: str = Form("Not Sent"),
     response_summary: str | None = Form(None),
     document_id: str | None = Form(None),
+    from_preparation: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     plan = crud.get_psur_plan(db, psur_plan_id)
@@ -484,6 +556,7 @@ def update_partner_request_form(
         return redirect_with_message(f"/psur/{psur_plan_id}#partner-requests", error="Request not found.")
     require_version(plan, expected_version)
     require_version(request_row, expected_row_version)
+    target = preparation_target(db, psur_plan_id, "requests", from_preparation)
     if document_id:
         document = next((row for row in plan.documents if row.id == document_id and not row.is_deleted), None)
         if document is None:
@@ -503,7 +576,7 @@ def update_partner_request_form(
         ),
         changed_by_user_id=current_user_id(request),
     )
-    return redirect_with_message(f"/psur/{psur_plan_id}#partner-requests", message="Request saved.")
+    return redirect_with_message(target, message="Request saved.")
 
 
 @router.post(
@@ -522,6 +595,7 @@ def update_section_form(
     section_text: str | None = Form(None),
     comment: str | None = Form(None),
     human_confirmed: bool = Form(False),
+    from_preparation: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     plan = crud.get_psur_plan(db, psur_plan_id)
@@ -532,6 +606,10 @@ def update_section_form(
         return redirect_with_message(f"/psur/{psur_plan_id}#sections", error="Section not found.")
     require_version(plan, expected_version)
     require_version(section, expected_row_version)
+    target = preparation_target(db, psur_plan_id, "sections", from_preparation)
+    if from_preparation:
+        section_status = "Approved" if human_confirmed else "Draft"
+        target += f"&edit_section={section.id}"
     crud.update_psur_section(
         db,
         section,
@@ -545,7 +623,7 @@ def update_section_form(
         ),
         changed_by_user_id=current_user_id(request),
     )
-    return redirect_with_message(f"/psur/{psur_plan_id}#sections", message="Section saved.")
+    return redirect_with_message(target, message="Section saved.")
 
 
 @router.post(
@@ -632,6 +710,7 @@ def add_psur_task_form(
     priority: str = Form("Normal"),
     due_date: str | None = Form(None),
     assigned_to_user_id: str | None = Form(None),
+    from_preparation: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     plan = crud.get_psur_plan(db, psur_plan_id)
@@ -640,6 +719,7 @@ def add_psur_task_form(
     if not title.strip():
         return redirect_with_message(f"/psur/{psur_plan_id}#tasks", validation="Task title is required.")
     require_version(plan, expected_version)
+    target = preparation_target(db, psur_plan_id, "tasks", from_preparation)
     plan.version += 1
     crud.create_task(
         db,
@@ -657,7 +737,7 @@ def add_psur_task_form(
         commit=False,
     )
     db.commit()
-    return redirect_with_message(f"/psur/{psur_plan_id}#tasks", message="Task saved.")
+    return redirect_with_message(target, message="Task saved.")
 
 
 @router.get("/api/psur", response_model=list[schemas.PSURPlanRead])
@@ -691,11 +771,21 @@ def api_get_psur_plan(psur_plan_id: str, db: Session = Depends(get_db)):
 def api_export_psur_cases(
     psur_plan_id: str,
     dosage_form_language: str = "ru",
+    layout: Literal["line_listing", "decisions"] = "line_listing",
     db: Session = Depends(get_db),
 ):
     plan = crud.get_psur_plan(db, psur_plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="PSUR plan not found")
+    if layout == "decisions":
+        return Response(
+            export_case_decisions_csv(plan),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote('Случаи_ПООБ.csv')}",
+                "Cache-Control": "no-store",
+            },
+        )
     return Response(
         crud.export_psur_cases_csv(
             plan,
@@ -703,6 +793,26 @@ def api_export_psur_cases(
         ),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=psur_case_line_listing.csv"},
+    )
+
+
+@router.get("/api/psur/{psur_plan_id}/cases/tabulation.xlsx", dependencies=[Depends(require_permission("export"))])
+def api_export_psur_reaction_tabulation(psur_plan_id: str, db: Session = Depends(get_db)):
+    plan = crud.get_psur_plan(db, psur_plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="PSUR plan not found")
+    report = db.query(PSURReport).filter_by(plan_id=plan.id).one_or_none()
+    try:
+        content = export_postmarketing_reactions(db, plan, report)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote('Сводка_реакций_ПООБ.xlsx')}",
+            "Cache-Control": "no-store",
+        },
     )
 
 

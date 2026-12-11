@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_international_registration_date.html" import date_inputs with context %}
 {% block title %}{{ _('Substances') }} - {{ _('PV System') }}{% endblock %}
 
 {% block content %}
@@ -35,6 +36,7 @@
             <label class="form-label">{{ _('ATC / ATC code') }}</label>
             <input class="form-control" name="atc_code" placeholder="A00AA00">
         </div>
+        <div class="col-md-4">{{ date_inputs() }}</div>
         <div class="col-12">
             <button class="btn btn-primary icon-button" type="submit"><i data-lucide="plus"></i><span>{{ _('Add active substance') }}</span></button>
         </div>
@@ -80,6 +82,7 @@
                         <th>{{ _('Name RU') }}</th>
                         <th>{{ _('Name EN') }}</th>
                         <th>{{ _('ATC / ATC code') }}</th>
+                        <th>{{ _('International registration dates (IBD)') }}</th>
                         <th>{{ _('Actions') }}</th>
                     </tr>
                     </thead>
@@ -89,6 +92,11 @@
                         <td class="fw-medium">{{ substance.substance_name }}</td>
                         <td>{{ substance.inn_name or "" }}</td>
                         <td>{{ substance.atc_code or "" }}</td>
+                        <td>
+                            {% for row in substance.international_registration_dates %}
+                            <time class="d-block text-nowrap" datetime="{{ row.registration_date }}">{{ row.registration_date.strftime('%d.%m.%Y') }}</time>
+                            {% else %}—{% endfor %}
+                        </td>
                         <td>
                             <div class="d-flex flex-wrap gap-1">
                                 {% if has_permission('edit') or has_permission('manage_reference_data') %}
@@ -105,7 +113,7 @@
                     </tr>
                     {% if has_permission('edit') or has_permission('manage_reference_data') %}
                     <tr class="collapse" id="substance-edit-{{ substance.id }}">
-                        <td colspan="4">
+                        <td colspan="5">
                             <form class="row g-2 align-items-end" method="post" action="/substances/{{ substance.id }}/edit">
                                 <input type="hidden" name="expected_version" value="{{ substance.version }}">
                                 <div class="col-md-3">
@@ -120,7 +128,8 @@
                                     <label class="form-label">{{ _('ATC / ATC code') }}</label>
                                     <input class="form-control form-control-sm" name="atc_code" value="{{ substance.atc_code or '' }}" placeholder="A00AA00">
                                 </div>
-                                <div class="col-md-3 d-flex gap-2">
+                                <div class="col-md-6">{{ date_inputs(substance.international_registration_dates) }}</div>
+                                <div class="col-12 d-flex gap-2">
                                     <button class="btn btn-primary btn-sm icon-button" type="submit"><i data-lucide="save"></i><span>{{ _('Save active substance') }}</span></button>
                                     <button class="btn btn-outline-secondary btn-sm icon-button" type="button" data-bs-toggle="collapse" data-bs-target="#substance-edit-{{ substance.id }}"><i data-lucide="x"></i><span>{{ _('Cancel') }}</span></button>
                                 </div>
@@ -129,7 +138,7 @@
                     </tr>
                     {% endif %}
                     {% else %}
-                    <tr><td colspan="4" class="empty-state-cell"><div class="empty-state text-secondary"><i data-lucide="flask-conical"></i><span>{{ _('No substances yet.') }}</span></div></td></tr>
+                    <tr><td colspan="5" class="empty-state-cell"><div class="empty-state text-secondary"><i data-lucide="flask-conical"></i><span>{{ _('No substances yet.') }}</span></div></td></tr>
                     {% endfor %}
                     </tbody>
                 </table>
@@ -169,4 +178,5 @@
         </section>
     </div>
 </div>
+<script src="{{ url_for('static', path='international_registration_date.js') }}"></script>
 {% endblock %}

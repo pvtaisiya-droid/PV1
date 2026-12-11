@@ -1,0 +1,25 @@
+.reconciliation-journal .reconciliation-partner-filter {flex:2 1 230px;}
+.reconciliation-journal .journal-summary {font-size:.875rem;color:var(--j-muted);}
+.reconciliation-journal .journal-summary span,.reconciliation-journal .journal-period-note {font-size:.875rem;}
+.reconciliation-journal-table {min-width:1050px;}
+.reconciliation-journal-table th {font-size:.875rem;}
+.reconciliation-journal-table th:first-child {width:12%;}
+.reconciliation-journal-table th:nth-child(2) {width:19%;}
+.reconciliation-journal-table th:nth-child(3) {width:13%;}
+.reconciliation-journal-table th:nth-child(4) {width:16%;}
+.reconciliation-journal-table th:nth-child(5) {width:12%;}
+.reconciliation-journal-table th:nth-child(6) {width:10%;}
+.reconciliation-journal-table th:nth-child(7) {width:11%;}
+.reconciliation-journal-table th:last-child {width:7%;}
+.reconciliation-journal-table small {font-size:.875rem;}
+.reconciliation-status {display:inline-block;padding:.2rem .4rem;background:#eef2f7;border-radius:4px;font-size:.875rem;}
+.reconciliation-status-confirmed,.reconciliation-status-closed {color:#196147;background:#e6f4ec;}
+.reconciliation-status-sent,.reconciliation-status-generated {color:#2459ac;background:#eaf1fc;}
+.reconciliation-status-discrepancy,.reconciliation-status-error {color:#99410e;background:#fff0de;}
+.reconciliation-discrepancy {color:#99410e;font-weight:650;}
+@media(max-width:860px) {
+    .reconciliation-journal {overflow-y:auto;}
+    .reconciliation-journal .journal-work-area {min-height:220px;}
+    .reconciliation-journal .journal-filters label {flex:1 1 135px;}
+}
+.reconciliation-journal .journal-filters {display:flex;}

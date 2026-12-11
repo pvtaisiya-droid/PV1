@@ -1,0 +1,71 @@
+{% from "_safety_reference.html" import scope_label, file_links %}
+<section class="border-top pt-3 mt-4" id="safety-reference">
+    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2">
+        <h3 class="h6 mb-0">Справочная информация по безопасности</h3>
+        <a class="btn btn-outline-primary btn-sm" href="/safety-reference?psur_report={{ report.number }}{% if current == 'requests' %}&amp;include_successors=true{% endif %}">Открыть реестр</a>
+    </div>
+    {% set references = safety_references %}
+    {% if references.entries %}
+    {% set can_pin = current == 'sections' and not readonly and has_permission('edit') %}
+    <p class="small text-secondary my-2">
+        {% if references.cutoff %}Дата окончания сбора данных {{ day(references.cutoff) }}.{% else %}Дата окончания сбора данных не указана.{% endif %}
+        {% if can_pin %}Проверьте редакции и сохраните те, которые использованы в отчёте.{% endif %}
+    </p>
+    {% if can_pin %}
+    <form method="post" action="{{ base }}/preparation/safety-reference">
+        {% include "_psur_tokens.html" %}
+    {% endif %}
+    {% for entry in references.entries %}
+    {% set saved_rows = entry.revisions|selectattr('id', 'in', references.saved)|list %}
+    {% set active = entry.document.active_revision if current == 'requests' and (entry.matches_scope or entry.successor) else none %}
+    {% set visible_revisions = entry.revisions + [active] if active and active not in entry.revisions else entry.revisions %}
+    {% if can_pin or saved_rows or entry.candidate or entry.changes or active %}
+    <div class="border-top pt-2 mt-2">
+        {% set kind = reference_kinds.get(entry.document.kind, entry.document.kind) %}
+        <h4 class="h6 mb-1">{{ entry.document.product.product_name }} · {{ kind }}{% if kind|lower != entry.document.title|lower %} · {{ entry.document.title }}{% endif %}</h4>
+        <div class="text-secondary small">{{ scope_label(entry.document) }}</div>
+        {% if not entry.matches_scope and entry.successor %}
+        <div class="small">Действующая редакция по новому РУ. В составе этого ПООБ указано РУ {{ entry.successor.previous_registration }}.</div>
+        {% elif not entry.matches_scope %}
+        <div class="small">Редакция была выбрана для прежнего состава отчёта.</div>
+        {% endif %}
+        {% if can_pin or entry.candidate and entry.candidate.id not in references.saved %}
+        <div class="small my-1">{% if entry.candidate %}На дату среза по данным реестра — <strong>{{ entry.candidate.label }}</strong>{% else %}На дату среза редакция по датам не определена.{% endif %}</div>
+        {% endif %}
+        {% for row in visible_revisions if can_pin or row.id in references.saved or row == entry.candidate or row == active %}
+        <div class="small d-flex flex-wrap align-items-baseline gap-2">
+            {% if can_pin %}
+            <label class="form-check mb-1">
+                <input class="form-check-input" type="checkbox" name="revision_ids" value="{{ row.id }}"{% if row.id in references.saved %} checked{% endif %}>
+                Редакция {{ row.label }}{% if row.effective_from %} от {{ row.effective_from.strftime('%d.%m.%Y') }}{% endif %}
+            </label>
+            {% else %}
+            <span>Редакция {{ row.label }}{% if row.id in references.saved %} · закреплена{% endif %}{% if row == active %} · действующая в реестре{% endif %}</span>
+            {% endif %}
+            <span>{{ file_links(row) }}</span>
+        </div>
+        {% endfor %}
+        {% if entry.changes %}
+        <div class="small fw-semibold mt-2">Редакции, вступившие в действие за отчётный период</div>
+        <ul class="small mb-0">
+            {% for row in entry.changes %}
+            <li>
+                {{ day(row.effective_from) }} · {{ row.label }}
+                {% if row.change_summary %}<div class="psur-section-text">{{ row.change_summary }}</div>
+                {% elif current == 'requests' %}<div class="text-secondary">Описание изменений отсутствует.</div>{% endif %}
+                {% if current == 'requests' %}{{ file_links(row) }}{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% endfor %}
+    {% if can_pin %}
+        <button class="btn btn-primary btn-sm mt-3">Сохранить редакции для ПООБ</button>
+    </form>
+    {% endif %}
+    {% else %}
+    <p class="small text-secondary my-2">Для препаратов из этого отчёта справочные редакции пока отсутствуют.</p>
+    {% endif %}
+</section>

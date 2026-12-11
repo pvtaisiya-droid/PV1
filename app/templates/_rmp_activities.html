@@ -1,0 +1,51 @@
+<section class="rmp-panel">
+    <h2>{{ _('Мероприятия всех версий') }}</h2>
+    {% if not card.details.activities %}<p class="rmp-empty">{{ _('Мероприятий пока нет.') }}</p>{% endif %}
+    <ul class="rmp-rows">
+    {% for item in card.details.activities %}
+        {% set source = rmp.find(versions, item.version_id) %}
+        {% set risk = rmp.find(source.risks, item.risk) %}
+        {% set stage = activity_status(item) %}
+        <li id="activity-{{ item.id }}">
+            <div class="rmp-line"><strong>{{ item.title }}</strong>{{ badge(activity_states[stage], stage) }}</div>
+            <small><a href="{{ card_url(card, source) }}">{{ _('Версия') }} {{ source.number }}</a> · {{ _(rmp.ACTIVITY_TYPES[item.kind]) }}</small>
+            <small>{{ item.owner.name }}{% if item.due %} · {{ _('Срок') }} {{ rmp_date(item.due) }}{% endif %}</small>
+            {% if risk %}<p class="rmp-note">{{ risk.name }}</p>{% endif %}
+            {% if item.completion %}
+                <p class="rmp-note">{{ _('Дата выполнения') }} {{ rmp_date(item.completion.date) }}</p>
+                {% if item.completion.note %}<p class="rmp-note">{{ item.completion.note }}</p>{% endif %}
+                {% if item.completion.proof %}{{ file_link(card, item.completion.proof) }}{% endif %}
+            {% elif can_edit %}
+            {% set retry = failed_action == 'complete' and submitted.get('item') == item.id %}
+            <details {% if retry %}open{% endif %}>
+                <summary>{{ _('Зафиксировать выполнение') }}</summary>
+                <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/complete" enctype="multipart/form-data">
+                    {{ hidden(request, card, source) }}
+                    <input type="hidden" name="item" value="{{ item.id }}">
+                    {% set values = submitted if retry else {} %}
+                    {{ field('Фактическая дата выполнения', 'date', values.get('date', today), 'date', true, today) }}
+                    {{ area('Подтверждение выполнения', 'note', values.get('note')) }}
+                    {% if can_upload %}{{ field('Файл подтверждения', 'proof', type='file') }}{% endif %}
+                    {{ button('Отметить выполненным') }}
+                </form>
+            </details>
+            {% endif %}
+        </li>
+    {% endfor %}
+    </ul>
+</section>
+{% if can_edit %}
+<details class="rmp-panel" {% if failed_action == 'activity' %}open{% endif %}>
+    <summary>{{ _('Добавить мероприятие') }} · {{ _('Версия') }} {{ version.number }}</summary>
+    <form class="rmp-form" method="post" action="/rmp/{{ card.id }}/activity">
+        {{ hidden(request, card, version) }}
+        {% set values = submitted if failed_action == 'activity' else {} %}
+        {{ field('Мероприятие', 'title', values.get('title'), required=true) }}
+        {{ select('Вид мероприятия', 'kind', rmp.ACTIVITY_TYPES.items(), values.get('kind')) }}
+        {{ select('Ответственный', 'owner', people, values.get('owner', version.owner.id)) }}
+        {{ field('Плановый срок', 'due', values.get('due'), 'date') }}
+        {{ select('Проблема безопасности', 'risk', risk_choices, values.get('risk'), 'Общее обязательство') }}
+        {{ button('Сохранить мероприятие') }}
+    </form>
+</details>
+{% endif %}

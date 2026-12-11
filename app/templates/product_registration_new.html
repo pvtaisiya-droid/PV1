@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_product_fields.html" import dosage_form_label with context %}
+{% block title %}{{ _('New Registration Certificate') }} — {{ _('PV System') }}{% endblock %}
+{% block page_guide_button %}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">{{ _('New Registration Certificate') }}</h1>
+    <a class="btn btn-outline-secondary btn-sm icon-button" href="/registration-certificates{% if product %}?product_id={{ product.id|urlencode }}{% endif %}"><i data-lucide="list"></i><span>{{ _('Registration Certificate Register') }}</span></a>
+</div>
+{% if message %}<div class="alert alert-success py-2" role="status">{{ _(message) }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>{% endif %}
+{% if validation %}<div class="alert alert-warning py-2" role="alert">{{ _(validation) }}</div>{% endif %}
+
+{% if product %}
+<section class="surface" aria-label="{{ _('Registration certificate') }}">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 pb-3 border-bottom">
+        <div>
+            <div class="small text-secondary">{{ _('Product') }}</div>
+            <a class="fw-semibold" href="/products/{{ product.id }}#product-group-ru">{{ product.product_name }}</a>
+        </div>
+        <a class="btn btn-outline-secondary btn-sm" href="/products/registrations/new">{{ _('Select another product') }}</a>
+    </div>
+    {% include "_product_registration_form.html" %}
+</section>
+{% else %}
+<section class="surface" aria-label="{{ _('Select product') }}">
+    {% if missing_product %}<p class="alert alert-warning" role="alert">ЛП не найден. Выберите препарат из списка.</p>{% endif %}
+    {% if products %}
+    <form method="get" action="/products/registrations/new" class="row g-2 align-items-end">
+        <div class="col-md-6">
+            <label class="form-label" for="registration-product">Лекарственный препарат</label>
+            <select class="form-select" id="registration-product" name="product_id" required>
+                <option value="">{{ _('Select product') }}</option>
+                {% for row in products %}
+                <option value="{{ row.id }}">{{ row.product_name }}{% if row.strength %} · {{ row.strength }}{% endif %}{% if row.product_code %} · {{ row.product_code }}{% endif %}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-auto"><button type="submit" class="btn btn-primary">{{ _('Next') }}</button></div>
+    </form>
+    {% else %}
+    <p>Добавьте ЛП, чтобы зарегистрировать РУ.</p>
+    {% endif %}
+    {% if has_permission('create') or has_permission('manage_reference_data') %}
+    <a class="btn btn-outline-primary btn-sm mt-3" href="/products/new">{{ _('Add product') }}</a>
+    {% endif %}
+</section>
+{% endif %}
+<script defer src="{{ url_for('static', path='registration_replacement.js') }}?v=3"></script>
+{% endblock %}

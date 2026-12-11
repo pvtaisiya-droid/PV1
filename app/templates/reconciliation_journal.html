@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_dra_select.html" import partner_picker with context %}
+{% block title %}Журнал сверки — {{ _('PV System') }}{% endblock %}
+{% block body_class %}journal-workspace-page{% endblock %}
+{% macro short_date(value) -%}{{ value.strftime('%d.%m.%Y') if value else '—' }}{%- endmacro %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='message_journal.css') }}?v=20261205-archive">
+<link rel="stylesheet" href="{{ url_for('static', path='reconciliation_journal.css') }}?v=20261120-1">
+<section class="journal-workspace reconciliation-journal" aria-labelledby="journal-title">
+    {% include "_journal_navigation.html" %}
+    <header class="journal-heading">
+        <h1 id="journal-title">Журнал сверки с партнёрами</h1>
+        <div class="journal-actions">
+            <a class="btn btn-outline-secondary btn-sm" href="/partner-reconciliation"><i data-lucide="file-plus"></i> Форма сверки</a>
+            {% if has_permission('export') %}<button class="btn btn-primary btn-sm icon-button" type="submit" form="reconciliation-filters" formaction="/journals/reconciliation/export.xlsx"><i data-lucide="download"></i><span>Выгрузить Excel</span></button>{% endif %}
+        </div>
+    </header>
+    <form class="journal-filters" id="reconciliation-filters" method="get" action="/journals/reconciliation">
+        <label>Дата сверки с<input class="form-control form-control-sm" type="date" name="date_from" value="{{ filters.date_from or '' }}"></label>
+        <label>По включительно<input class="form-control form-control-sm" type="date" name="date_to" value="{{ filters.date_to or '' }}"></label>
+        <div class="reconciliation-partner-filter">{{ partner_picker(partners, 'reconciliation-journal-partner', 'partner_id', 'Партнёр', 'Все партнёры', filters.partner_id, compact=true, remember=true) }}</div>
+        <label>Статус<select class="form-select form-select-sm" name="status_filter"><option value="">Все статусы</option>{% for key, label in status_labels.items() %}<option value="{{ key }}" {% if filters.status_filter == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+        <button class="btn btn-primary btn-sm journal-apply" type="submit">Применить</button>
+        <a class="btn btn-outline-secondary btn-sm journal-apply" href="/journals/reconciliation">Сбросить</a>
+    </form>
+    <div class="journal-summary"><span>Сверок: <strong>{{ pagination.total }}</strong></span><span>В Excel попадут все сверки по выбранным фильтрам.</span></div>
+    <p class="journal-period-note">Отбор по дате сверки, обе границы включительно. Период, за который проводилась сверка, указан в таблице. Черновики отображаются со своим статусом.</p>
+    <div class="journal-work-area" tabindex="0" role="region" aria-label="Журнал сверки с партнёрами">
+        <table class="journal-table reconciliation-journal-table">
+            <thead><tr><th scope="col">Дата сверки</th><th scope="col">Партнёр</th><th scope="col">Период сверки</th><th scope="col">Статус</th><th scope="col">Сообщения</th><th scope="col">Расхождения</th><th scope="col">Подтверждение</th><th scope="col">Форма</th></tr></thead>
+            <tbody>{% for record in records %}
+                <tr>
+                    <td>{{ short_date(record.reconciliation_date) }}{% if record.prepared_by %}<small>{{ record.prepared_by }}</small>{% endif %}</td>
+                    <td><a href="/partners/{{ record.partner_id }}">{{ record.partner.partner_name }}</a></td>
+                    <td>{{ short_date(record.period_start) }}<small>по {{ short_date(record.period_end) }}</small></td>
+                    <td><span class="reconciliation-status reconciliation-status-{{ record.reconciliation_status }}">{{ status_labels.get(record.reconciliation_status, record.reconciliation_status) }}</span>{% if record.sent_date %}<small>Отправлена {{ short_date(record.sent_date) }}</small>{% endif %}{% if record.response_date %}<small>Ответ {{ short_date(record.response_date) }}</small>{% endif %}</td>
+                    <td>Наших: {{ record.our_case_count }}<small>Партнёра: {{ record.partner_case_count }}</small></td>
+                    <td><span {% if record.discrepancy_count %}class="reconciliation-discrepancy"{% endif %}>{{ record.discrepancy_count }}</span><small>Совпадений: {{ record.matched_count }}</small></td>
+                    <td>{{ short_date(local_confirmation(record.confirmed_at)) }}{% if record.confirmed_by_user %}<small>{{ record.confirmed_by_user }}</small>{% endif %}</td>
+                    <td><a href="/partner-reconciliation?reconciliation_id={{ record.id }}" aria-label="Открыть сверку с {{ record.partner.partner_name }} от {{ short_date(record.reconciliation_date) }}">Открыть</a></td>
+                </tr>
+            {% else %}<tr><td colspan="8" class="journal-empty"><i data-lucide="git-compare-arrows"></i><strong>Сверки не найдены</strong><span>Измените фильтры или создайте сверку через форму.</span></td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    {% if pagination.pages > 1 %}<footer class="journal-footer">{% include "_pagination.html" %}</footer>{% endif %}
+</section>
+<script src="{{ url_for('static', path='message_journal.js') }}?v=20261119-1"></script>
+{% endblock %}

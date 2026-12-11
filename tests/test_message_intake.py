@@ -108,6 +108,82 @@ def test_message_duplicate_warning_confirmation_and_double_submit(client):
         assert db.query(SafetyReport).count() == 2
 
 
+def test_manual_registration_checks_text_from_the_legacy_journal(client):
+    from app.database import SessionLocal
+    from app.models import IncomingRequest, SafetyReport
+
+    values, _ = form_values(client)
+    legacy = client.post("/incoming-requests/register", data={
+        "csrf": values["csrf"], "received_date": "2026-11-11", "source_text": "Обращение\n  по препарату",
+    }, follow_redirects=False)
+    assert legacy.status_code == 303
+    with SessionLocal() as db:
+        row = db.query(IncomingRequest).one()
+        identifier, number = row.id, row.message_number
+
+    values.update(received_date="2026-11-11", raw_text="Краткое описание", original_text="  ОБРАЩЕНИЕ по препарату  ")
+    result = client.post("/safety-reports/check-duplicates", data=values)
+    assert result.status_code == 200
+    assert result.json()["messages"] == [{"id": identifier, "number": number,
+        "url": f"/incoming-requests?search={number}#incoming-message-{identifier}", "received_date": "2026-11-11",
+        "reasons": ["content", "date"]}]
+    assert f'id="incoming-message-{identifier}"' in client.get(result.json()["messages"][0]["url"]).text
+    rejected = client.post("/safety-reports/intake", data=values, follow_redirects=False)
+    assert rejected.status_code == 409
+    assert "совпадает текст сообщения" in rejected.text
+    assert number in rejected.text
+    assert rejected.context["values"]["raw_text"] == "Краткое описание"
+    with SessionLocal() as db:
+        assert db.query(SafetyReport).count() == 0
+
+
+def test_legacy_registration_requires_review_of_existing_current_message(client):
+    from app.database import SessionLocal
+    from app.models import IncomingRequest
+
+    report_id, _ = create(client, raw_text="Original message from caller")
+    values, _ = form_values(client)
+    legacy_values = {"csrf": values["csrf"], "source_text": "original MESSAGE from caller", "channel": "phone"}
+    review = client.post("/incoming-requests/register", data=legacy_values, follow_redirects=False)
+    assert review.status_code == 409
+    assert f'href="/safety-reports/{report_id}/intake"' in review.text
+    assert ("source_text", legacy_values["source_text"]) in review.context["fields"]
+    with SessionLocal() as db:
+        assert db.query(IncomingRequest).count() == 0
+    confirmed = client.post("/incoming-requests/register", data={**legacy_values, "allow_duplicate_message": "true"},
+                            follow_redirects=False)
+    assert confirmed.status_code == 303
+    with SessionLocal() as db:
+        row = db.query(IncomingRequest).one()
+        assert row.source_text == legacy_values["source_text"]
+        assert row.channel == "phone"
+
+
+def test_simultaneous_registration_in_both_journals_checks_the_committed_message(client):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.database import SessionLocal
+    from app.models import IncomingRequest, SafetyReport
+
+    values, _ = form_values(client)
+    values.update(received_date="2026-11-11", raw_text="One message received")
+    barrier = Barrier(2)
+
+    def register(path, data):
+        barrier.wait(timeout=10)
+        return client.post(path, data=data, follow_redirects=False)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        current = pool.submit(register, "/safety-reports/intake", values)
+        legacy = pool.submit(register, "/incoming-requests/register", {
+            "csrf": values["csrf"], "source_text": "ONE  message received",
+        })
+        assert sorted([current.result().status_code, legacy.result().status_code]) == [303, 409]
+    with SessionLocal() as db:
+        assert db.query(SafetyReport).count() + db.query(IncomingRequest).count() == 1
+
+
 def test_routes_share_original_files_enforce_pv_and_save_medical_due(client):
     from app import crud, schemas
     from app.database import SessionLocal
@@ -142,7 +218,7 @@ def test_routes_share_original_files_enforce_pv_and_save_medical_due(client):
         assert set(active) == {"quality", "medical", "other", "pv"}
         assert active["quality"].details["batch"] == "LOT-1"
         assert active["quality"].details["expiry"] == "11.2027"
-        assert active["medical"].details["due_date"] == "2026-12-11"
+        assert active["medical"].details["due_date"] is None
         assert active["medical"].details["email"] == "sender@example.test"
         assert active["pv"].details["product_ids"] == [product_id]
         assert not report.is_valid_icsr
@@ -261,10 +337,16 @@ def test_duplicate_original_file_warns_across_messages_and_rolls_back(client):
         files={"original_files": ("original.txt", b"same evidence", "text/plain")}, follow_redirects=False).status_code == 303
     values, _ = form_values(client)
     values.update(received_date="2026-11-12", raw_text="Another summary")
+    check = client.post("/safety-reports/check-duplicates", data=values,
+        files={"original_files": ("renamed.txt", b"same evidence", "text/plain")})
+    assert check.status_code == 200
+    assert len(check.json()["messages"]) == 1
+    assert check.json()["messages"][0]["reasons"] == ["file"]
     response = client.post("/safety-reports/intake", data=values,
         files={"original_files": ("renamed.txt", b"same evidence", "text/plain")})
     assert response.status_code == 409
     assert "Найдены возможные дубли сообщения" in response.text
+    assert "При повторной отправке прикрепите выбранные файлы ещё раз" in response.text
     with SessionLocal() as db:
         assert db.query(SafetyReport).count() == db.query(Attachment).count() == 1
 
